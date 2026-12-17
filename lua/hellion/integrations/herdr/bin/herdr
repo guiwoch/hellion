@@ -1,0 +1,171 @@
+#!/usr/bin/env -S python3 -I
+"""Hellion's herdr, first on PATH for the agents Hellion runs.
+
+It runs the real herdr ($HELLION_HERDR_BIN) on the socket Hellion keeps
+from the agents ($HELLION_HERDR_SOCKET; see init.lua here), so an agent
+keeps all of herdr, except:
+
+- reports for Hellion's own pane (report-agent, report-agent-session,
+  release-agent, report-metadata) are dropped: Hellion speaks for it;
+- `agent prompt`, `agent read` and `agent wait` aimed at a Hellion pane go
+  to that Hellion, over its nvim server (the pane's `rpc` token). herdr
+  can't prompt or wait on an agent it didn't detect, and typing into nvim
+  is not sending a message. `agent send-keys` goes to the pane as keys.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+REAL = os.environ.get("HELLION_HERDR_BIN") or ""
+if os.environ.get("HELLION_HERDR_SOCKET"):
+    os.environ["HERDR_SOCKET_PATH"] = os.environ["HELLION_HERDR_SOCKET"]
+REPORTS = {"report-agent", "report-agent-session", "release-agent", "report-metadata"}
+SETTLED = ["idle", "done", "blocked"]
+
+
+def real(args):
+    if not REAL or not os.access(REAL, os.X_OK):
+        sys.stderr.write("herdr: not found (HELLION_HERDR_BIN unset)\n")
+        sys.exit(127)
+    os.execv(REAL, [REAL] + args)
+
+
+def call(args):
+    res = subprocess.run([REAL] + args, capture_output=True, text=True)
+    try:
+        return json.loads(res.stdout).get("result") or {}
+    except ValueError:
+        return {}
+
+
+def fail(cmd, code, message):
+    json.dump({"error": {"code": code, "message": message}, "id": "cli:agent:" + cmd}, sys.stderr)
+    sys.stderr.write("\n")
+    sys.exit(1)
+
+
+def hellion_pane(target):
+    """The Hellion pane `target` names (an agent name or a pane id), or None."""
+    agent = call(["agent", "get", target]).get("agent") or {}
+    if agent.get("agent") != "hellion" or not agent.get("pane_id"):
+        return None
+    pane = call(["pane", "get", agent["pane_id"]]).get("pane") or {}
+    rpc = (pane.get("tokens") or {}).get("rpc")
+    return {"agent": agent, "pane": pane, "rpc": rpc} if rpc else None
+
+
+def remote(cmd, h, req):
+    """Ask the Hellion in the pane: init.lua's M.remote, through its nvim server."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="hellion-herdr-", delete=False) as f:
+        json.dump(req, f)
+        path = f.name
+    try:
+        expr = "luaeval('require(\"hellion.integrations.herdr\").remote(_A)', '%s')" % path
+        res = subprocess.run(["nvim", "--server", h["rpc"], "--remote-expr", expr],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        fail(cmd, "agent_not_ready", "Hellion did not answer: %s" % e)
+    finally:
+        os.unlink(path)
+    try:
+        out = json.loads(res.stdout)
+    except ValueError:
+        fail(cmd, "agent_not_ready", "Hellion did not answer: %s" % (res.stderr.strip() or res.stdout.strip()))
+    if out.get("error"):
+        fail(cmd, out["error"].get("code", "error"), out["error"].get("message", ""))
+    return out
+
+
+def status(pane_id):
+    return (call(["pane", "get", pane_id]).get("pane") or {}).get("agent_status")
+
+
+def wait(cmd, pane_id, until, timeout_ms, need_activity):
+    """herdr's --wait, by watching the pane: activity within 5 s first, when asked."""
+    start = time.monotonic()
+    deadline = start + timeout_ms / 1000 if timeout_ms else None
+    seen = not need_activity
+    while True:
+        st = status(pane_id)
+        if not seen:
+            if st in ("working", "blocked"):
+                seen = True
+            elif time.monotonic() - start > 5:
+                fail(cmd, "agent_prompt_stalled", "no activity within 5000ms")
+        if seen and st in until:
+            return st
+        if deadline and time.monotonic() > deadline:
+            fail(cmd, "timeout", "timed out waiting for agent status")
+        time.sleep(0.25)
+
+
+def options(args):
+    """--wait, --until (repeatable), --timeout, --lines, and the plain words."""
+    opts, words, i = {"until": []}, [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--wait":
+            opts["wait"] = True
+        elif a in ("--until", "--timeout", "--lines", "--source", "--format") and i + 1 < len(args):
+            if a == "--until":
+                opts["until"].append(args[i + 1])
+            else:
+                opts[a[2:]] = args[i + 1]
+            i += 1
+        elif a.startswith("--"):
+            opts[a[2:]] = True
+        else:
+            words.append(a)
+        i += 1
+    return opts, words
+
+
+def agent_command(cmd, rest):
+    opts, words = options(rest)
+    h = hellion_pane(words[0]) if words else None
+    if not h:
+        return False
+    pane_id = h["agent"]["pane_id"]
+    timeout = int(opts.get("timeout") or 0)
+    if cmd == "prompt":
+        if len(words) < 2:
+            return False
+        if h["agent"].get("agent_status") == "blocked":
+            fail(cmd, "agent_blocked", "agent is waiting at a question or permission prompt")
+        before = status(pane_id)
+        remote(cmd, h, {"op": "prompt", "text": words[1]})
+        if opts.get("wait") or opts["until"]:
+            wait(cmd, pane_id, opts["until"] or SETTLED, timeout, before != "working")
+        json.dump({"id": "cli:agent:prompt", "result": {"type": "agent_info", "agent": call(["agent", "get", pane_id]).get("agent")}}, sys.stdout)
+        sys.stdout.write("\n")
+    elif cmd == "read":
+        out = remote(cmd, h, {"op": "read", "lines": int(opts.get("lines") or 120)})
+        sys.stdout.write(out.get("text", "") + "\n")
+    elif cmd == "wait":
+        wait(cmd, pane_id, opts["until"] or SETTLED, timeout, False)
+        json.dump({"id": "cli:agent:wait", "result": {"type": "agent_info", "agent": call(["agent", "get", pane_id]).get("agent")}}, sys.stdout)
+        sys.stdout.write("\n")
+    elif cmd == "send-keys":
+        real(["pane", "send-keys", pane_id] + words[1:])
+    else:
+        return False
+    return True
+
+
+def main():
+    args = sys.argv[1:]
+    own = os.environ.get("HERDR_PANE_ID", "")
+    if REPORTS.intersection(args) and (own in args or "--current" in args):
+        return  # Hellion's pane: Hellion speaks for it
+    # (global options such as --machine come first: those go to herdr as they are)
+    if len(args) >= 3 and args[0] == "agent" and args[1] in ("prompt", "read", "wait", "send-keys"):
+        if agent_command(args[1], args[2:]):
+            return
+    real(args)
+
+
+if __name__ == "__main__":
+    main()

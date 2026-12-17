@@ -1,0 +1,9 @@
+#!/bin/sh
+# A fake wl-paste for the tests: with FAKE_CLIPBOARD_IMAGE (a file), the
+# clipboard holds that PNG; without, nothing (text pastes go through vim).
+[ -n "$FAKE_CLIPBOARD_IMAGE" ] || exit 1
+case "$1" in
+  --list-types) echo image/png ;;
+  --type) cat "$FAKE_CLIPBOARD_IMAGE" ;;
+  *) exit 1 ;;
+esac

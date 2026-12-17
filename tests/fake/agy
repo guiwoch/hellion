@@ -1,0 +1,13 @@
+#!/bin/sh
+# A fake agy for the tests: `agy usage --json`, as agy 1.5.30 answers it (two
+# groups of models, each with a weekly and a 5-hour limit, as the fraction left).
+[ "$1 $2" = "usage --json" ] || exit 2
+cat <<'JSON'
+{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+ {"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon","buckets":[
+  {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.55,"reset_time":"2026-12-14T02:31:06Z"},
+  {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.97,"reset_time":"2026-12-14T04:33:25Z"}]},
+ {"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5","buckets":[
+  {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1},
+  {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}]}]}}}
+JSON

@@ -1,0 +1,9 @@
+#!/bin/sh
+# A fake herdr for the tests: the viewer reports its agent's status to herdr;
+# here every call is logged to $HELLION_FAKE/herdr.log (with the socket it
+# was given) and succeeds. `<group> <verb>` prints $HELLION_FAKE/herdr-<group>-<verb>.json
+# when a test wrote one (`pane get`, `agent get`, `pane list`).
+echo "$* #sock=${HERDR_SOCKET_PATH:-}" >> "$HELLION_FAKE/herdr.log"
+if [ -f "$HELLION_FAKE/herdr-$1-$2.json" ]; then
+  cat "$HELLION_FAKE/herdr-$1-$2.json"
+fi
