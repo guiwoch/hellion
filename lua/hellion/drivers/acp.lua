@@ -24,9 +24,10 @@ function M.settings_state(S)
   local anim_preset = S.anim and S.anim.cfg and S.anim.cfg.preset or nil
   local anim_stream = S.anim and S.anim.cfg and S.anim.cfg.stream and S.anim.cfg.stream.mode or nil
   local anim_thought = S.anim and S.anim.cfg and S.anim.cfg.fold and S.anim.cfg.fold.thought_style or nil
-  if not next(config) and not model and not mode and S.thought_bottom == nil and not anim_preset then return nil end
+  if not next(config) and not model and not mode and S.thought_bottom == nil and S.thought_live == nil and not anim_preset then return nil end
   return { config = next(config) and config or nil, model = model, mode = mode,
-    thought_bottom = S.thought_bottom, anim_preset = anim_preset, anim_stream = anim_stream, anim_thought = anim_thought }
+    thought_bottom = S.thought_bottom, thought_live = S.thought_live,
+    anim_preset = anim_preset, anim_stream = anim_stream, anim_thought = anim_thought }
 end
 
 function M.session_id(S) return S.acp and S.acp.session_id or nil end
@@ -1361,6 +1362,7 @@ function M.attach(S)
   end
 
   local function waiting_on(item, what)
+    settle(main)
     S.hook.state, S.hook.activity = "waiting", what
     report_state(S.acp_label, "blocked", acp.session_id)
     S.ASK.epoch = S.ASK.epoch + 1
@@ -1425,8 +1427,16 @@ function M.attach(S)
       waiting_on(item, "approve " .. title)
     elseif msg.method == "elicitation/create" or msg.method == "session/elicitation" then
       local fields = form_fields(p.requestedSchema)
-      -- Claude's question tool is in the transcript already: answered there
+      -- Reuse the companion tool_call in-place (Claude's AskUserQuestion or
+      -- agy's ask_question) so no stray tool row splits off from the Ask card.
       local item = p.toolCallId and tools_by_id[p.toolCallId]
+      if not item then
+        local last = acp.main[#acp.main]
+        if last and last.kind == "tool" and not last.output and not last.ask
+            and (last.name == "ask_question" or (last.title and last.title:find("ask_question", 1, true))) then
+          item = last
+        end
+      end
       if not (item and item.ask) then
         local qs = {}
         for _, f in ipairs(fields) do
@@ -1436,9 +1446,16 @@ function M.attach(S)
           qs[#qs + 1] = { header = f.about and titled or "", question = f.about or titled or p.message or "",
             multi = f.multi, options = f.labels }
         end
-        item = { kind = "tool", id = "acp:ask:" .. tostring(msg.id), ts = os.date("%H:%M"), name = "AskUserQuestion",
-          hint = p.message or "", ask = { title = p.message, questions = qs } }
-        acp.main[#acp.main + 1] = item
+        if item then
+          item.name = "AskUserQuestion"
+          item.hint = p.message or item.hint or ""
+          item.ask = { title = p.message, questions = qs }
+          item.output = nil
+        else
+          item = { kind = "tool", id = "acp:ask:" .. tostring(msg.id), ts = os.date("%H:%M"), name = "AskUserQuestion",
+            hint = p.message or "", ask = { title = p.message, questions = qs } }
+          acp.main[#acp.main + 1] = item
+        end
       end
       asks[item.id] = { msg_id = msg.id, kind = "elicit", fields = fields, item = item }
       waiting_on(item, "question")
@@ -1670,6 +1687,7 @@ function M.attach(S)
   local function apply_saved_settings(saved)
     if type(saved) ~= "table" then return end
     if saved.thought_bottom ~= nil then S.thought_bottom = saved.thought_bottom end
+    if saved.thought_live ~= nil then S.thought_live = saved.thought_live end
     if saved.anim_preset and S.anim then S.anim.set_preset(saved.anim_preset) end
     if saved.anim_stream and S.anim then S.anim.configure({ stream = { mode = saved.anim_stream } }) end
     if saved.anim_thought and S.anim then S.anim.configure({ fold = { thought_style = saved.anim_thought } }) end
@@ -2202,6 +2220,11 @@ function M.attach(S)
       end
     end
     if acp.quota or acp.usage_cli or (acp.capabilities and acp.capabilities.quota) then add("Usage", "plan limits", show_usage) end
+    add("Live thoughts", S.thought_live and "expanded" or "collapsed", function()
+      S.thought_live = not S.thought_live
+      vim.notify("Live thoughts: " .. (S.thought_live and "expanded" or "collapsed"))
+      S.redraw()
+    end)
     add("Thought bar", S.thought_bottom and "bottom (fade)" or "top", function()
       S.thought_bottom = not S.thought_bottom
       vim.notify("Thought bar: " .. (S.thought_bottom and "bottom (fade)" or "top"))

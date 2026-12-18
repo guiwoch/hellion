@@ -113,8 +113,14 @@ function M.create(S)
     local last = api.nvim_buf_line_count(buf)
     local animated = false
 
-    -- 1. Live thought consolidation transitions
-    if S.thought_bottom and S.tail_live == "thought" and S.tail_live_id then
+    -- 1. Live thought consolidation transitions (only when live thoughts expand)
+    if not S.thought_live then
+      prev_live_thought = nil
+      if S.fading_thought then
+        S.fading_thought = nil
+        clear_spine_tint()
+      end
+    elseif S.thought_bottom and S.tail_live == "thought" and S.tail_live_id then
       prev_live_thought = S.tail_live_id
       if S.fading_thought and S.fading_thought ~= S.tail_live_id then
         clear_spine_tint()

@@ -144,6 +144,7 @@ end
 
 function M.attach(S, opts)
   if S.thought_bottom == nil then S.thought_bottom = true end
+  if S.thought_live == nil then S.thought_live = false end
   S.folds = S.folds or {}
 
   local buf = S.buf

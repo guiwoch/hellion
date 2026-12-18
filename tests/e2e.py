@@ -75,7 +75,7 @@ class Term:
     def nvim(self, expr):
         # nvim blocked at a hit-enter prompt does not answer; the screen shows why.
         try:
-            r = subprocess.run(["nvim", "--server", self.sock, "--remote-expr", expr],
+            r = subprocess.run(["nvim", "--headless", "--server", self.sock, "--remote-expr", expr],
                                capture_output=True, text=True, timeout=2)
             return r.stdout
         except subprocess.TimeoutExpired:
@@ -214,8 +214,8 @@ def flow_tree_cursor(t):
     t.keys("C-w", "k")
     t.keys("/tool calls", "Enter")
     t.keys("z", "a")
-    t.wait("A note between the calls.")
-    t.keys("j", "j")  # the call, then the blank row before the note
+    t.wait("Background task finished.")
+    t.keys("j", "j")  # the call, then the blank row before the inline task
     time.sleep(0.3)
 
     def at():

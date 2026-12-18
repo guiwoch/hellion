@@ -20,7 +20,8 @@ T.assert(anim.color.R.tool_done_flash and #anim.color.R.tool_done_flash == 8, "t
 T.assert(S.anim and S.anim.cfg.preset == "snappy", "default preset should be snappy")
 T.pass("anim: modular truecolor ramps and default snappy preset initialized")
 
--- 2. Thought consolidation runs animated roll-up (wave -> roll -> folded)
+-- 2. Thought consolidation runs animated roll-up (wave -> roll -> folded) when live thoughts expand
+S.thought_live = true
 api.nvim_buf_set_lines(cb, 0, -1, false, { "thinkonly" })
 S.send()
 T.wait(2000, function() return S.tail_live == "thought" and T.find_line(tb, "Second line of thought.") ~= nil end, "live thought")
