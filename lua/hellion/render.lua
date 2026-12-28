@@ -525,7 +525,7 @@ end
 local function render_work(items, open, w)
   local tools, thoughts, names, order, failed, running = 0, 0, {}, {}, 0, nil
   for _, it in ipairs(items) do
-    if it.kind == "tool" then
+    if it.kind == "tool" and not it.ask then
       tools = tools + 1
       if not names[it.name] then order[#order + 1] = it.name end
       names[it.name] = (names[it.name] or 0) + 1
@@ -541,17 +541,35 @@ local function render_work(items, open, w)
     text = text .. s
   end
   put(open and "▾ " or "▸ ", "HellionDim")
-  put(("%d tool call%s"):format(tools, tools == 1 and "" or "s"), "HellionWork")
+  put("work", "HellionWork")
+  put((" · %d step%s"):format(tools, tools == 1 and "" or "s"), "HellionWork")
   if thoughts > 0 then put((" · %d thought%s"):format(thoughts, thoughts == 1 and "" or "s"), "HellionWork") end
   if failed > 0 then put((" · %d failed"):format(failed), "HellionToolError") end
-  if running then put(" · running " .. running, "HellionToolName") end
-  if not open then
-    put("  ", "HellionDim")
-    table.sort(order, function(a, b) return names[a] > names[b] end)
-    for _, name in ipairs(order) do put(("  %s %d"):format(name, names[name]), "HellionDim") end
-  end
+  if running and open then put(" · running " .. running, "HellionToolName") end
+  put("  ", "HellionDim")
+  table.sort(order, function(a, b) return names[a] > names[b] end)
+  for _, name in ipairs(order) do put(("  %s %d"):format(name, names[name]), "HellionDim") end
   -- the band starts after the arrow and its space
   return { row(text, hls, { pre = PRE, band = "HellionWorkBand", band_w = w, band_from = #(open and "▾ " or "▸ ") }) }
+end
+
+-- How many of the newest steps the folded block shows under its narration.
+M.PEEK = 3
+
+-- A turn's work block, split for the folded view: the narrations and steps
+-- before the latest narration (the history), that narration, and what came
+-- after it.
+function M.work_parts(items)
+  local cur
+  for i = #items, 1, -1 do
+    if items[i].kind == "text" then cur = i; break end
+  end
+  local hist, after = {}, {}
+  for i, it in ipairs(items) do
+    if cur and i < cur then hist[#hist + 1] = it
+    elseif not cur or i > cur then after[#after + 1] = it end
+  end
+  return hist, cur and items[cur] or nil, after
 end
 
 -- What an open group of tool calls holds is a tree node under the group's
@@ -559,8 +577,10 @@ end
 local GROUP_IN = { "  ", "Normal" }
 local indented = tree.nest
 
+-- (an approval waits outside the block, in plain sight; answered, it is one
+-- more thing that happened. A question always stays outside.)
 local function is_work_item(it)
-  return (it.kind == "tool" and not it.ask)
+  return (it.kind == "tool" and (not it.ask or (it.ask.permission and it.output ~= nil)))
     or it.kind == "thought"
     or (it.kind == "task" and it.inline)
 end
@@ -580,25 +600,45 @@ local function turns_of(list)
       cur.body[#cur.body + 1] = item
     end
   end
+  -- One work block per turn: every step, thought and inline task, and the
+  -- narration between them (text with more work after it). A waiting approval
+  -- and the answer (the text after the last step) stay outside, after it.
+  -- A question splits the turn: the text right before it is what it asks
+  -- about, so that stays in sight too, and the work after it is a new block.
   for _, t in ipairs(turns) do
-    local segs, run, tools, wg = {}, {}, 0, 0
+    local segs, part, nblock = {}, {}, 0
     local function flush()
-      if #run == 0 then return end
-      if tools > 0 and #run > 1 then
-        wg = wg + 1
-        segs[#segs + 1] = { kind = "work", key = "work:" .. t.id .. ":" .. wg, items = run }
-      else
-        for _, it in ipairs(run) do segs[#segs + 1] = { kind = "item", item = it } end
+      local last, block, tools, in_block = 0, {}, 0, {}
+      for i, it in ipairs(part) do
+        if is_work_item(it) then last = i end
       end
-      run, tools = {}, 0
+      for i, it in ipairs(part) do
+        if is_work_item(it) or (i < last and it.kind == "text" and not it.summary) then
+          block[#block + 1] = it
+          if it.kind == "tool" and not it.ask then tools = tools + 1 end
+        end
+      end
+      if tools > 0 and #block > 1 then
+        for _, it in ipairs(block) do in_block[it] = true end
+      end
+      local placed = false
+      for _, it in ipairs(part) do
+        if not in_block[it] then
+          segs[#segs + 1] = { kind = "item", item = it }
+        elseif not placed then
+          placed, nblock = true, nblock + 1
+          segs[#segs + 1] = { kind = "work", items = block,
+            key = "work:" .. t.id .. (nblock > 1 and (":" .. nblock) or "") }
+        end
+      end
+      part = {}
     end
     for _, it in ipairs(t.body) do
-      if is_work_item(it) then
-        run[#run + 1] = it
-        if it.kind == "tool" then tools = tools + 1 end
-      else
+      if it.kind == "tool" and it.ask and not it.ask.permission then
         flush()
         segs[#segs + 1] = { kind = "item", item = it }
+      else
+        part[#part + 1] = it
       end
     end
     flush()
@@ -912,14 +952,16 @@ local function build(S)
     if not S.cache[key] then S.cache[key] = fn() end
     return S.cache[key]
   end
-  local rows, last_kind = {}, nil
+  local rows, last_kind, last_parent = {}, nil, nil
+  S.work_hist_n = S.work_hist_n or {}
   S.marks, S.key_first = {}, {}
   -- parent: the key of the tree node the rows nest under; body: the guide
   -- char the node draws down its own body (see tree.lua). A gap row between
   -- nested nodes carries the guide too.
   local function emit(list, key, kind, item, turn, parent, body)
-    local tight = kind == "tool" or (kind == "thought" and parent ~= nil)
-    local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or (last_kind == "thought" and parent ~= nil)))
+    local tight = kind == "tool"
+      or (parent ~= nil and (kind == "thought" or kind == "work" or (kind == "text" and last_kind == "work")))
+    local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or (last_parent ~= nil and last_kind ~= "task")))
       or (S.thought_bottom and S.thought_live and kind == "working" and S.tail_live == "thought")
     if #rows > 0 and not no_gap then
       local m = { key = key, kind = "gap", item = item, turn = turn, off = -1, parent = parent,
@@ -936,7 +978,7 @@ local function build(S)
       rows[#rows + 1] = r
       S.marks[#rows] = m
     end
-    last_kind = kind
+    last_kind, last_parent = kind, parent
   end
   local main, pending = {}, {}
   for _, it in ipairs(S.items) do
@@ -975,11 +1017,14 @@ local function build(S)
     if parent then list = indented(list) end
     emit(list, it.id, "thought", it, t, parent, tree.SOLID)
   end
-  local function emit_tool(it, t, parent, tw)
-    local tlist = (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, tw)
+  local function tool_rows(it, tw)
+    return (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, tw)
       or cached(table.concat({ "t", it.id, tw, tostring(M.tool_is_open(S, it)),
         it.output and #it.output.body or -1, it.ask and not it.output and S.ASK.epoch or "" }, ":"),
         function() return render_tool(S, it, tw) end)
+  end
+  local function emit_tool(it, t, parent, tw)
+    local tlist = tool_rows(it, tw)
     if parent then tlist = indented(tlist) end
     emit(tlist, it.id, "tool", it, t, parent, tree.SOLID)
   end
@@ -1021,29 +1066,118 @@ local function build(S)
       emit(ulist, t.id, "user", t.user, t)
     end
     if not closed or not t.user then
+      local hold_text
       for si, seg in ipairs(t.segs) do
         if seg.kind == "item" then
-          emit_text(seg.item, t)
+          if seg.item ~= hold_text then emit_text(seg.item, t) end
         else
           local g = seg.key
-          local open = S.work_open[g]
-          if open == nil then open = ti == #S.turns and si == #t.segs end
+          local open = S.work_open[g] == true
           local wfold = anim.fold.active(S, g)
           emit(render_work(seg.items, open, w), g, "work", nil, t)
-          if open or wfold then
-            local child_start = #rows + 1
-            local wi = w - #GROUP_IN[1]
-            for _, it in ipairs(seg.items) do
-              if it.kind == "task" then
-                emit(indented(cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)),
-                  it.id, "task", it, t, g)
-              elseif it.kind == "tool" then
-                emit_tool(it, t, g, wi)
-              elseif it.kind == "thought" then
-                emit_thought(it, t, g, wi)
-              end
+          local wi = w - #GROUP_IN[1]
+          local hist, cur, after = M.work_parts(seg.items)
+          local function emit_child(it)
+            if it.kind == "task" then
+              emit(indented(cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)),
+                it.id, "task", it, t, g)
+            elseif it.kind == "tool" then
+              emit_tool(it, t, g, wi)
+            elseif it.kind == "thought" then
+              emit_thought(it, t, g, wi)
+            elseif it.kind == "text" then
+              local list = (it.live or anim.stream.active(it)) and live_rows(S, it, wi, PRE)
+                or cached(table.concat({ "n", it.id, wi, #it.text, S.diagram_epoch }, ":"),
+                  function() return md.markdown_rows(it.text, PRE, wi - 2, nil, S.diagram_source) end)
+              emit(indented(list), it.id, "text", it, t, g)
             end
+          end
+          if open or wfold then
+            -- opened: the history unrolls between the header and the latest
+            -- narration, which stays where it was
+            local child_start = #rows + 1
+            for _, it in ipairs(hist) do emit_child(it) end
+            S.work_hist_n[g] = #rows - child_start + 1
             anim.fold.clip_range(S, g, rows, S.marks, S.key_first, child_start)
+          end
+          if open then
+            if cur then emit_child(cur) end
+            for _, it in ipairs(after) do emit_child(it) end
+          else
+            -- folded: the header, then the current step, drawn as it is when
+            -- opened, on the same guide: its narration and the newest tools it
+            -- led to. A new step replaces the old one as a whole
+            -- (anim/swap.lua): text is held back until it is whole, since only
+            -- then do we know whether it was a narration (a tool followed) or
+            -- the answer. Each row knows what it belongs to (own), so the rows
+            -- of a step on its way out are still its narration and tools.
+            local nxt = t.segs[si + 1]
+            local trailing = nxt and nxt.kind == "item" and nxt.item.kind == "text" and nxt.item or nil
+            local slot = "step:" .. g
+            local out
+            local function owned(list, own)
+              local r2 = {}
+              for i, r in ipairs(list) do
+                local c = {}
+                for k, v in pairs(r) do c[k] = v end
+                c.own = own
+                r2[i] = c
+              end
+              return r2
+            end
+            if trailing and trailing.live then hold_text = trailing end
+            if trailing and not trailing.live then
+              -- the answer: the step gives way to it, off the guide
+              local shown = anim.swap.key(S, slot)
+              if shown and (shown ~= trailing.id or anim.swap.active(S, slot)) then
+                local list = cached(table.concat({ "a", trailing.id, w, #trailing.text, S.diagram_epoch }, ":"),
+                  function() return md.markdown_rows(trailing.text, PRE, w - 2, nil, S.diagram_source) end)
+                out = anim.swap.show(S, slot, trailing.id,
+                  owned(list, { key = trailing.id, kind = "text", item = trailing }))
+                if anim.swap.active(S, slot) then hold_text = trailing else out = nil end
+              end
+            else
+              local key = cur and cur.id or g
+              local step_rows = {}
+              if cur then
+                local list = cached(table.concat({ "n", cur.id, wi, #cur.text, S.diagram_epoch }, ":"),
+                  function() return md.markdown_rows(cur.text, PRE, wi - 2, nil, S.diagram_source) end)
+                step_rows = owned(indented(list), { key = cur.id, kind = "text", item = cur, parent = g })
+              end
+              -- its tools wait for the narration to be in, then fade in one by
+              -- one; being part of the step, they fade out with it
+              local shown = anim.swap.key(S, slot)
+              local swapping = S.anim and S.anim.cfg.enabled
+                and ((shown and shown ~= key) or anim.swap.active(S, slot))
+              if not swapping then
+                local live = ti == #S.turns and S.row_state and S.row_state() and true or false
+                local steps = {}
+                for _, it in ipairs(after) do
+                  if (it.kind == "tool" and not it.ask) or it.kind == "task" then steps[#steps + 1] = it end
+                end
+                local from = math.max(1, #steps - M.PEEK + 1)
+                if from > 1 then
+                  local more = ("… %d earlier"):format(from - 1)
+                  vim.list_extend(step_rows, owned(indented({ row(more, { { 0, #more, "HellionDim" } }, { pre = PRE }) }),
+                    { key = g, kind = "work", parent = g }))
+                end
+                for i = from, #steps do
+                  local it = steps[i]
+                  anim.enter.settle(S, it.id) -- (it has the step's own fade in)
+                  local list = it.kind == "tool" and tool_rows(it, wi)
+                    or cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)
+                  vim.list_extend(step_rows, anim.work.fade_in(S, it.id, owned(indented(list),
+                    { key = it.id, kind = it.kind, item = it, parent = g, body = it.kind == "tool" and tree.SOLID or nil }), live))
+                end
+              end
+              out = anim.swap.show(S, slot, key, step_rows)
+            end
+            local i = 1
+            while out and out[i] do
+              local own, part = out[i].own, {}
+              while out[i] and out[i].own == own do part[#part + 1] = out[i]; i = i + 1 end
+              emit(part, own.key, own.kind, own.item, t, own.parent, own.body)
+            end
           end
         end
       end

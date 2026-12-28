@@ -143,9 +143,9 @@ T.assert(#rows("tool") == 0, "zm should fold every section: " .. #rows("tool"))
 T.assert(T.find_line(tb, "Edited a.txt (turn 1)") and T.find_line(tb, "Edited a.txt (turn 2)"), "answers stay open")
 T.pass("zr / zm open and fold every tool call section, answers left open")
 
--- a turn with tools -> assistant text -> Approve -> tools -> answer splits into
--- two separate work groups, keeping assistant text and the Approve card at top
--- level and usable even when tool usage is collapsed
+-- a turn with tools -> text -> Approve -> tools -> answer: while the approval
+-- waits, it and the text before it are in plain sight and usable with the work
+-- folded; answered, all of it is one work block, in order
 vim.api.nvim_set_current_win(cw)
 vim.api.nvim_buf_set_lines(cb, 0, -1, false, { "splitwork" })
 S.send()
@@ -169,15 +169,20 @@ T.wait(5000, function() return S.effective() == "idle" and T.find_line(tb, "Done
 local split_turn = S.turns[#S.turns]
 local split_works = {}
 for _, m in ipairs(rows("work")) do
-  if m.turn == split_turn then split_works[#split_works + 1] = m end
+  if m.turn == split_turn and not m.parent then split_works[#split_works + 1] = m end
 end
-T.assert(#split_works == 2, "turn should split into 2 work groups, got " .. #split_works)
-T.assert(split_works[1].key ~= split_works[2].key, "work groups should have distinct keys")
--- toggle only the second work group; the first stays folded
-vim.api.nvim_win_set_cursor(tw, { split_works[2].line, 0 })
+T.assert(#split_works == 1, "an answered approval should leave one work block, got " .. #split_works)
+T.assert(split_works[1].row.text:find("work · 4 steps", 1, true), "the approval is not a step: " .. split_works[1].row.text)
+T.wait(2000, function() return not T.find_line(tb, "Proposal before approval.") end, "the narration folds once answered")
+T.assert(not T.find_line(tb, "Approve"), "the answered approval folds too")
+vim.api.nvim_win_set_cursor(tw, { T.find_line(tb, "work · 4 steps"), 0 })
 T.keys("<CR>")
-T.wait(1000, function() return T.find_line(tb, "c.txt") ~= nil end, "second work group opened")
-T.assert(T.find_line(tb, "b.txt") == nil, "first work group should remain folded")
-T.pass("assistant text and Approve cards sit outside split work groups and work when collapsed")
+T.wait(1000, function() return T.find_line(tb, "b.txt") ~= nil and not next(S.folds or {}) end, "the block opened")
+local at = {}
+for _, pat in ipairs({ "b.txt", "Proposal before approval.", "Approve", "c.txt", "Done after approval." }) do
+  at[#at + 1] = T.find_line(tb, pat) or T.fail("missing when opened: " .. pat)
+end
+for i = 2, #at do T.assert(at[i - 1] < at[i], "opened, it should be in order: " .. vim.inspect(at)) end
+T.pass("a waiting approval and its text show with the work folded; answered, they join the block")
 
 T.done()

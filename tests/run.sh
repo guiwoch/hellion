@@ -20,6 +20,8 @@ fi
 
 failed=0
 passed=0
+# No case takes this long: past it, the case hangs and fails.
+LIMIT=${CASE_TIMEOUT:-60}
 
 for case_file in "${CASES[@]}"; do
   case_name="$(basename "$case_file" .lua)"
@@ -48,7 +50,9 @@ for case_file in "${CASES[@]}"; do
     XDG_STATE_HOME="$state_dir" \
     XDG_CONFIG_HOME="$run_dir/config" \
     HT_OUT="$out_file" \
-    nvim --headless -u NONE --cmd "set columns=140 lines=40" -c "luafile $case_file"
+    timeout -k 5 "$LIMIT" \
+      nvim --headless -u NONE --cmd "set columns=140 lines=40" -c "luafile $case_file" -c "cquit 3"
+    # (a case quits nvim itself; it gets to cquit only when a Lua error stopped it)
     rc=$?
     set -e
 
@@ -56,7 +60,10 @@ for case_file in "${CASES[@]}"; do
       cat "$out_file"
     fi
     if [ $rc -ne 0 ] || [ ! -f "$out_file" ] || grep -q '^FAIL ' "$out_file"; then
-      echo ">>> FAILED: [$driver] $case_name (exit $rc)"
+      why="exit $rc"
+      if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then why="timed out after ${LIMIT}s"; fi
+      if [ $rc -eq 3 ]; then why="stopped by a Lua error, above"; fi
+      echo ">>> FAILED: [$driver] $case_name ($why)"
       failed=$((failed + 1))
     else
       passed=$((passed + 1))

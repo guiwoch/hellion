@@ -171,12 +171,9 @@ function M.start(opts)
     vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true, desc = desc })
   end
   local function here() return S.marks[api.nvim_win_get_cursor(win)[1]] end
-  local function work_is_open(g)
-    for _, m in pairs(S.marks) do
-      if m.parent == g then return true end
-    end
-    return false
-  end
+  -- (folded, a work block still shows its latest narration and steps, so
+  -- whether it is open is its state, not whether it has rows)
+  local function work_is_open(g) return S.work_open[g] == true end
 
   local function toggle()
     local m = here()
@@ -215,7 +212,12 @@ function M.start(opts)
     local function set_turn(closed) S.turn_closed[t.id] = closed or nil; return t.id end
     local function set_work(key, open)
       S.work_open[key] = open
-      anim.fold.toggle(S, key, open, { is_group = true, scope = "work" })
+      -- only the history moves: it unrolls above the latest narration, or
+      -- rolls back up into the header
+      local n = S.work_hist_n and S.work_hist_n[key] or 0
+      if open then anim.fold.start(S, key, "open", 0, -1, { scope = "work" })
+      elseif n > 0 then anim.fold.start(S, key, "close", n, 0, { scope = "work" })
+      else anim.fold.cancel(S, key) end
       return key
     end
     local function set_tool(open)
@@ -232,7 +234,8 @@ function M.start(opts)
       S.open_tools[key] = next_open
       anim.fold.toggle(S, key, next_open, { is_thought = true, scope = "thought" })
       focus = key
-    elseif kind == "work" or kind == "note" then
+    elseif kind == "work" or kind == "note"
+        or (kind == "text" and m.parent and m.parent:sub(1, 5) == "work:") then
       local g = kind == "work" and m.key or m.parent
       focus = g and set_work(g, not work_is_open(g)) or set_turn(not S.turn_closed[t.id])
     else focus = set_turn(not S.turn_closed[t.id]) end

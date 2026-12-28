@@ -250,7 +250,8 @@ for line in sys.stdin:
                     "- `anim stream` - bursty multi-paragraph markdown with code (tests word buffer & chaining)\n"
                     "- `anim tools` - running tools with 30 FPS pulse and green/red completion flashes\n"
                     "- `anim burst` - 5 parallel tool calls landing at once (tests staggered entrance & chaining)\n"
-                    "- `anim full` - full turn: thought -> tools -> answer\n\n"
+                    "- `anim full` - full turn: thought -> tools -> answer\n"
+                    "- `anim work` - a work turn: narrations between runs of tools, a failure, an answer\n\n"
                     "Use `<leader>ad` -> `Animations` / `Stream reveal` to switch presets and modes live."
                 )
                 stream_chunks("agent_message_chunk", msg, delay=0.03, chunk_words=3)
@@ -286,6 +287,77 @@ for line in sys.stdin:
                     "keeping the leading edge crisp without leaving dim words mid-phrase."
                 )
                 stream_chunks("agent_message_chunk", ans, delay=0.06, chunk_words=2)
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+                continue
+
+            if sub == "work":
+                # one realistic turn for the work block: narrations between runs
+                # of tools, one run past the peek cap, a failure, a thought
+                run = str(int(time.time() * 1000))
+                n = [0]
+
+                def tool(title, kind, raw, out, secs=0.6, status="completed"):
+                    n[0] += 1
+                    tid = "w%s-%d" % (run, n[0])
+                    update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "status": "in_progress",
+                                 "kind": kind, "title": title, "rawInput": raw})
+                    time.sleep(secs)
+                    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid,
+                                 "status": status, "rawOutput": out})
+                    time.sleep(0.15)
+
+                def bash(cmd, desc, out="ok\n", secs=0.6, status="completed"):
+                    tool("Bash", "execute", {"command": cmd, "description": desc}, out, secs, status)
+
+                def read(path):
+                    tool("Read", "read", {"file_path": path}, "(file contents)\n", 0.35)
+
+                stream_chunks("agent_message_chunk",
+                              "Checking what is installed first, and which SDK the adapter bundles, "
+                              "before changing anything.", delay=0.04, chunk_words=3)
+                time.sleep(0.2)
+                bash("npm ls -g --depth=0", "List global packages", "claude-agent-acp@0.117.1\n", 0.8)
+                bash("npm view @agentclientprotocol/claude-agent-acp version", "Check the latest version", "0.120.1\n", 0.9)
+                read("package.json")
+                stream_chunks("agent_message_chunk",
+                              "The installed adapter is three versions behind, and its bundled SDK only knows "
+                              "the older model. The install has to go to the user prefix, not /usr, so I will "
+                              "pass the prefix explicitly and then check the bundled SDK again.",
+                              delay=0.04, chunk_words=3)
+                time.sleep(0.2)
+                bash("npm install -g @agentclientprotocol/claude-agent-acp@0.120.1", "Install the new adapter",
+                     "EACCES: permission denied, mkdir '/usr/lib/node_modules'\n", 1.0, "failed")
+                bash("npm install -g --prefix ~/.npm-global @agentclientprotocol/claude-agent-acp@0.120.1",
+                     "Install into the user prefix", "changed 108 packages in 4s\n", 1.4)
+                bash("node -p \"require('./package.json').version\"", "Confirm the adapter version", "0.120.1\n")
+                bash("grep -c claude-opus sdk.mjs", "Search the SDK for model ids", "4\n")
+                read("node_modules/@anthropic-ai/claude-agent-sdk/package.json")
+                n[0] += 1
+                tid = "w%s-%d" % (run, n[0])
+                diff = [{"type": "diff", "path": "package.json", "oldText": "a\nb\n", "newText": "a\nc\nd\n"}]
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "status": "in_progress", "kind": "edit",
+                             "title": "Edit", "rawInput": {"file_path": "package.json", "old_string": "a\nb\n",
+                                                          "new_string": "a\nc\nd\n"}, "content": diff})
+                time.sleep(0.5)
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed", "content": diff})
+                time.sleep(0.6)
+                stream_chunks("agent_thought_chunk",
+                              "The wrapper reaches into dist internals, so the imports are what could break.",
+                              delay=0.05, chunk_words=3)
+                time.sleep(0.2)
+                stream_chunks("agent_message_chunk",
+                              "Installed and the SDK knows the new model. The wrapper imports internals from the "
+                              "adapter, so last I check those still exist and run the tests against it.",
+                              delay=0.04, chunk_words=3)
+                time.sleep(0.2)
+                read("adapters/claude/hellion-claude-acp.mjs")
+                bash("ls dist/v1/acp-agent.js dist/utils.js", "Check the wrapper's imports", "dist/v1/acp-agent.js\ndist/utils.js\n")
+                bash("./tests/run.sh", "Run the test suite", "Summary: 24 passed, 0 failed\n", 2.2)
+                time.sleep(0.3)
+                stream_chunks("agent_message_chunk",
+                              "Done: the adapter is on 0.120.1, the wrapper loads fine, and all 24 tests pass. "
+                              "New sessions pick the new model; the one already open keeps the old adapter "
+                              "until it restarts.", delay=0.05, chunk_words=2)
                 send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
                 continue
 

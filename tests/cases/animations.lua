@@ -72,6 +72,8 @@ T.pass("anim: manual fold/unfold animates smoothly and reverses cleanly mid-flig
 -- 4. Tool completion triggers a brief truecolor completion flash on ⏺
 local ns_spin = api.nvim_create_namespace("hellion_spin")
 local live_tool = { kind = "tool", id = "flash-t1", ts = "16:00", name = "Bash", hint = "echo hi" }
+-- (in a turn of its own, or it would fold the thought above into its work)
+S.items[#S.items + 1] = { kind = "user", id = "flash-u", ts = "16:00", text = "flash" }
 S.items[#S.items + 1] = live_tool
 S.hook = { state = "working", since = os.time(), activity = "Bash", updated = os.time() }
 S.redraw()

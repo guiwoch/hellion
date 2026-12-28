@@ -86,6 +86,7 @@ function M.highlights()
   hl("HellionUserQuote", { fg = C.quartz, bg = C.bg2, italic = true })
   hl("HellionUserQuoteTag", { fg = C.wisteria, bg = C.bg2, bold = true })
   require("hellion.anim").setup_highlights()
+  require("hellion.anim.swap").forget_colors()
   for name, spec in pairs(cfg.highlights) do pcall(hl, name, spec) end
 end
 

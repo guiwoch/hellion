@@ -67,6 +67,11 @@ function M.active(S, id)
   return S.enters and S.enters.items[id] ~= nil or false
 end
 
+-- An item something else animates: it is drawn as it is.
+function M.settle(S, id)
+  if S.enters then S.enters.items[id] = nil end
+end
+
 function M.decorate(S, item, rows)
   if not (item and item.id and S.enters and #rows > 0) then return rows end
   local cfg = S.anim and S.anim.cfg
