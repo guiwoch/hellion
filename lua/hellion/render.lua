@@ -522,40 +522,6 @@ local function render_tool(S, item, w)
   return anim.enter.decorate(S, item, anim.fold.clip_rows(S, item.id, rows, false))
 end
 
--- The folded block's one-line glimpse of its current step: a status mark,
--- the tool, and what it does, dim, cut to the width.
--- r on the work band, across the text width (the folded block is one piece)
-local function band_row(r, w)
-  local c = {}
-  for k, v in pairs(r) do if k ~= "sig" then c[k] = v end end
-  c.band, c.band_w, c.band_from = "HellionWorkBand", w, 0
-  return c
-end
-
-local function compact_step(it, w)
-  local mark, mhl
-  if it.kind == "task" then mark, mhl = "◇", "HellionDim"
-  elseif not it.output then mark, mhl = "◌", "HellionToolName"
-  elseif it.output.error then mark, mhl = "✗", "HellionToolError"
-  else mark, mhl = "✓", "HellionToolDone" end
-  local name = it.kind == "task" and "Task" or (it.name or "Tool")
-  local what = (it.hint and it.hint ~= "" and it.hint) or it.description or it.title or ""
-  what = what:gsub("%s+", " ")
-  local text, hls = "", {}
-  local function put(str, group)
-    hls[#hls + 1] = { #text, #text + #str, group }
-    text = text .. str
-  end
-  put("  " .. mark .. " ", mhl)
-  put(name, "HellionDim")
-  if what ~= "" then
-    local room = w - vim.fn.strdisplaywidth(text) - 5
-    if vim.fn.strdisplaywidth(what) > room then what = vim.fn.strcharpart(what, 0, math.max(0, room - 1)) .. "…" end
-    put(" · " .. what, "HellionDim")
-  end
-  return row(text, hls, { pre = PRE })
-end
-
 local function render_work(items, open, w)
   local tools, thoughts, names, order, failed, running = 0, 0, {}, {}, 0, nil
   for _, it in ipairs(items) do
@@ -584,7 +550,7 @@ local function render_work(items, open, w)
   table.sort(order, function(a, b) return names[a] > names[b] end)
   for _, name in ipairs(order) do put(("  %s %d"):format(name, names[name]), "HellionDim") end
   -- the band starts after the arrow and its space
-  return { row(text, hls, { pre = PRE, band = "HellionWorkBand", band_w = w, band_from = open and #"▾ " or 0 }) }
+  return { row(text, hls, { pre = PRE, band = "HellionWorkBand", band_w = w, band_from = #(open and "▾ " or "▸ ") }) }
 end
 
 -- How many of the newest steps the folded block shows under its narration.
@@ -1050,11 +1016,14 @@ local function build(S)
     if parent then list = indented(list) end
     emit(list, it.id, "thought", it, t, parent, tree.SOLID)
   end
-  local function emit_tool(it, t, parent, tw)
-    local tlist = (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, tw)
+  local function tool_rows(it, tw)
+    return (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, tw)
       or cached(table.concat({ "t", it.id, tw, tostring(M.tool_is_open(S, it)),
         it.output and #it.output.body or -1, it.ask and not it.output and S.ASK.epoch or "" }, ":"),
         function() return render_tool(S, it, tw) end)
+  end
+  local function emit_tool(it, t, parent, tw)
+    local tlist = tool_rows(it, tw)
     if parent then tlist = indented(tlist) end
     emit(tlist, it.id, "tool", it, t, parent, tree.SOLID)
   end
@@ -1134,35 +1103,45 @@ local function build(S)
             if cur then emit_child(cur) end
             for _, it in ipairs(after) do emit_child(it) end
           else
-            -- folded: one component on one band. The header, then the current
-            -- step: its narration and, under it, the tools it led to. A new
-            -- step replaces the old one as a whole (anim/swap.lua): text is
-            -- held back until it is whole, since only then do we know whether
-            -- it was a narration (a tool followed) or the answer.
+            -- folded: the header, then the current step, drawn as it is when
+            -- opened, on the same guide: its narration and the newest tools it
+            -- led to. A new step replaces the old one as a whole
+            -- (anim/swap.lua): text is held back until it is whole, since only
+            -- then do we know whether it was a narration (a tool followed) or
+            -- the answer. Each row knows what it belongs to (own), so the rows
+            -- of a step on its way out are still its narration and tools.
             local nxt = t.segs[si + 1]
             local trailing = nxt and nxt.kind == "item" and nxt.item.kind == "text" and nxt.item or nil
             local slot = "step:" .. g
             local out
+            local function owned(list, own)
+              local r2 = {}
+              for i, r in ipairs(list) do
+                local c = {}
+                for k, v in pairs(r) do c[k] = v end
+                c.own = own
+                r2[i] = c
+              end
+              return r2
+            end
             if trailing and trailing.live then hold_text = trailing end
             if trailing and not trailing.live then
-              -- the answer: the step gives way to it, and it stays as text
-              -- outside the band once the swap is done
+              -- the answer: the step gives way to it, off the guide
               local shown = anim.swap.key(S, slot)
               if shown and (shown ~= trailing.id or anim.swap.active(S, slot)) then
                 local list = cached(table.concat({ "a", trailing.id, w, #trailing.text, S.diagram_epoch }, ":"),
                   function() return md.markdown_rows(trailing.text, PRE, w - 2, nil, S.diagram_source) end)
-                -- (the blank row is the gap it has under the header afterwards)
                 out = anim.swap.show(S, slot, trailing.id,
-                  vim.list_extend({ row("", {}, { pre = PRE }) }, list))
+                  owned(list, { key = trailing.id, kind = "text", item = trailing }))
                 if anim.swap.active(S, slot) then hold_text = trailing else out = nil end
               end
             else
               local key = cur and cur.id or g
-              local step_rows = { band_row(row("", {}, { pre = PRE }), w) }
+              local step_rows = {}
               if cur then
-                local list = cached(table.concat({ "a", cur.id, w, #cur.text, S.diagram_epoch }, ":"),
-                  function() return md.markdown_rows(cur.text, PRE, w - 2, nil, S.diagram_source) end)
-                for _, r in ipairs(list) do step_rows[#step_rows + 1] = band_row(r, w) end
+                local list = cached(table.concat({ "n", cur.id, wi, #cur.text, S.diagram_epoch }, ":"),
+                  function() return md.markdown_rows(cur.text, PRE, wi - 2, nil, S.diagram_source) end)
+                step_rows = owned(indented(list), { key = cur.id, kind = "text", item = cur, parent = g })
               end
               -- its tools wait for the narration to be in, then fade in one by
               -- one; being part of the step, they fade out with it
@@ -1177,17 +1156,27 @@ local function build(S)
                 end
                 local from = math.max(1, #steps - M.PEEK + 1)
                 if from > 1 then
-                  local more = ("  … %d earlier"):format(from - 1)
-                  step_rows[#step_rows + 1] = band_row(row(more, { { 0, #more, "HellionDim" } }, { pre = PRE }), w)
+                  local more = ("… %d earlier"):format(from - 1)
+                  vim.list_extend(step_rows, owned(indented({ row(more, { { 0, #more, "HellionDim" } }, { pre = PRE }) }),
+                    { key = g, kind = "work", parent = g }))
                 end
                 for i = from, #steps do
-                  step_rows[#step_rows + 1] = anim.work.fade_in(S, steps[i].id, band_row(compact_step(steps[i], w), w), live)
+                  local it = steps[i]
+                  anim.enter.settle(S, it.id) -- (it has the step's own fade in)
+                  local list = it.kind == "tool" and tool_rows(it, wi)
+                    or cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)
+                  vim.list_extend(step_rows, anim.work.fade_in(S, it.id, owned(indented(list),
+                    { key = it.id, kind = it.kind, item = it, parent = g, body = it.kind == "tool" and tree.SOLID or nil }), live))
                 end
               end
-              step_rows[#step_rows + 1] = band_row(row("", {}, { pre = PRE }), w)
               out = anim.swap.show(S, slot, key, step_rows)
             end
-            if out and #out > 0 then emit(out, g, "work", nil, t, g) end
+            local i = 1
+            while out and out[i] do
+              local own, part = out[i].own, {}
+              while out[i] and out[i].own == own do part[#part + 1] = out[i]; i = i + 1 end
+              emit(part, own.key, own.kind, own.item, t, own.parent, own.body)
+            end
           end
         end
       end

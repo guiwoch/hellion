@@ -332,6 +332,15 @@ for line in sys.stdin:
                 bash("node -p \"require('./package.json').version\"", "Confirm the adapter version", "0.120.1\n")
                 bash("grep -c claude-opus sdk.mjs", "Search the SDK for model ids", "4\n")
                 read("node_modules/@anthropic-ai/claude-agent-sdk/package.json")
+                n[0] += 1
+                tid = "w%s-%d" % (run, n[0])
+                diff = [{"type": "diff", "path": "package.json", "oldText": "a\nb\n", "newText": "a\nc\nd\n"}]
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "status": "in_progress", "kind": "edit",
+                             "title": "Edit", "rawInput": {"file_path": "package.json", "old_string": "a\nb\n",
+                                                          "new_string": "a\nc\nd\n"}, "content": diff})
+                time.sleep(0.5)
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed", "content": diff})
+                time.sleep(0.6)
                 stream_chunks("agent_thought_chunk",
                               "The wrapper reaches into dist internals, so the imports are what could break.",
                               delay=0.05, chunk_words=3)

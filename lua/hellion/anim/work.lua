@@ -6,23 +6,23 @@ local swap = require("hellion.anim.swap")
 
 local M = {}
 
--- Row r of item id, faded in from when it was first drawn (only while live).
-function M.fade_in(S, id, r, live)
+-- The rows of item id, faded in from when it was first drawn (only while live).
+function M.fade_in(S, id, rows, live)
   S.work_in = S.work_in or {}
   local f = S.work_in[id]
   if not f then
     local cfg = S.anim and S.anim.cfg
     if not (live and cfg and cfg.enabled) then
       S.work_in[id] = { done = true }
-      return r
+      return rows
     end
     f = { t0 = vim.uv.now(), dur = cfg.dur(cfg.work.in_ms) }
     S.work_in[id] = f
     if S.anim_wake then vim.schedule(S.anim_wake) end
   end
-  if f.done then return r end
+  if f.done then return rows end
   local t = color.clamp((vim.uv.now() - f.t0) / math.max(1, f.dur), 0, 1)
-  return swap.at({ r }, color.ease.in_out_cubic(t))[1]
+  return swap.at(rows, color.ease.in_out_cubic(t))
 end
 
 function M.tick(S, _, now)

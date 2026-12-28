@@ -68,7 +68,11 @@ function M.at(rows, t)
     for _, h in ipairs(r.hls or {}) do
       c.hls[#c.hls + 1] = { h[1], h[2], ramp_for(h[3], bg)[step], h[4] }
     end
-    if step == 0 then c.tail, c.imgs = nil, nil end
+    if r.tail then
+      c.tail = {}
+      for k, chunk in ipairs(r.tail) do c.tail[k] = { chunk[1], ramp_for(chunk[2], bg)[step] } end
+    end
+    if step == 0 then c.imgs = nil end
     out[i] = c
   end
   return out

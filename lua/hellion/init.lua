@@ -234,7 +234,8 @@ function M.start(opts)
       S.open_tools[key] = next_open
       anim.fold.toggle(S, key, next_open, { is_thought = true, scope = "thought" })
       focus = key
-    elseif kind == "work" or kind == "note" then
+    elseif kind == "work" or kind == "note"
+        or (kind == "text" and m.parent and m.parent:sub(1, 5) == "work:") then
       local g = kind == "work" and m.key or m.parent
       focus = g and set_work(g, not work_is_open(g)) or set_turn(not S.turn_closed[t.id])
     else focus = set_turn(not S.turn_closed[t.id]) end
