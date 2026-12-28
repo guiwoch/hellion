@@ -522,6 +522,32 @@ local function render_tool(S, item, w)
   return anim.enter.decorate(S, item, anim.fold.clip_rows(S, item.id, rows, false))
 end
 
+-- The folded block's one-line glimpse of its current step: a status mark,
+-- the tool, and what it does, dim, cut to the width.
+local function compact_step(it, w)
+  local mark, mhl
+  if it.kind == "task" then mark, mhl = "◇", "HellionDim"
+  elseif not it.output then mark, mhl = "◌", "HellionToolName"
+  elseif it.output.error then mark, mhl = "✗", "HellionToolError"
+  else mark, mhl = "✓", "HellionToolDone" end
+  local name = it.kind == "task" and "Task" or (it.name or "Tool")
+  local what = (it.hint and it.hint ~= "" and it.hint) or it.description or it.title or ""
+  what = what:gsub("%s+", " ")
+  local text, hls = "", {}
+  local function put(str, group)
+    hls[#hls + 1] = { #text, #text + #str, group }
+    text = text .. str
+  end
+  put("  " .. mark .. " ", mhl)
+  put(name, "HellionDim")
+  if what ~= "" then
+    local room = w - vim.fn.strdisplaywidth(text) - 5
+    if vim.fn.strdisplaywidth(what) > room then what = vim.fn.strcharpart(what, 0, math.max(0, room - 1)) .. "…" end
+    put(" · " .. what, "HellionDim")
+  end
+  return row(text, hls, { pre = PRE })
+end
+
 local function render_work(items, open, w)
   local tools, thoughts, names, order, failed, running = 0, 0, {}, {}, 0, nil
   for _, it in ipairs(items) do
@@ -1075,42 +1101,29 @@ local function build(S)
           if open or wfold then
             -- opened: the history unrolls between the header and the latest
             -- narration, which stays where it was
-            anim.work.forget(S, g)
             local child_start = #rows + 1
             for _, it in ipairs(hist) do emit_child(it) end
             S.work_hist_n[g] = #rows - child_start + 1
             anim.fold.clip_range(S, g, rows, S.marks, S.key_first, child_start)
           end
-          -- folded, it tells the story: what is leaving folds up into the
-          -- header, then the latest narration and its newest steps
-          local shown = {}
-          if not open then
-            local ghosts = anim.work.ghost_rows(S, g)
-            if #ghosts > 0 then emit(ghosts, g, "work", nil, t, g) end
-          end
-          if cur then shown[#shown + 1] = cur end
-          local steps = {}
-          for _, it in ipairs(after) do
-            if open or it.kind ~= "thought" then steps[#steps + 1] = it end
-          end
-          local from = open and 1 or math.max(1, #steps - M.PEEK + 1)
-          for i = from, #steps do shown[#shown + 1] = steps[i] end
-          local first_of = {}
-          for _, it in ipairs(shown) do
-            first_of[it.id] = #rows + 1
-            emit_child(it)
-            first_of[it.id] = { first_of[it.id], #rows }
-          end
-          if not open and not wfold then
-            local ids = {}
-            for _, it in ipairs(shown) do ids[#ids + 1] = it.id end
-            anim.work.track(S, g, ids, function(id)
-              local span, out = first_of[id], {}
-              for ri = span[1], span[2] do
-                if S.marks[ri] and S.marks[ri].kind ~= "gap" then out[#out + 1] = rows[ri] end
-              end
-              return out
-            end)
+          if open then
+            if cur then emit_child(cur) end
+            for _, it in ipairs(after) do emit_child(it) end
+          else
+            -- folded: one compact line for the current step, replaced in place,
+            -- then the latest narration as plain text, where the next text
+            -- streams in (so a new narration, or the answer, takes its place)
+            local step
+            for i = #seg.items, 1, -1 do
+              local it = seg.items[i]
+              if it.kind == "tool" or it.kind == "task" then step = it; break end
+            end
+            if step then
+              emit({ compact_step(step, w) }, g, "work", nil, t, g)
+            end
+            local nxt = t.segs[si + 1]
+            local superseded = nxt and nxt.kind == "item" and nxt.item.kind == "text"
+            if cur and not superseded then emit_text(cur, t) end
           end
         end
       end

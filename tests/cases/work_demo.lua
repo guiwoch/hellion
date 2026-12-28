@@ -25,7 +25,7 @@ T.wait(20000, function() return S.effective() == "idle" and T.find_line(tb, "Don
 vim.wait(600)
 snap("folded at end")
 local g
-for _, m in pairs(S.marks) do if m.kind == "work" and m.off == 0 then g = m.key end end
+for _, m in pairs(S.marks) do if m.kind == "work" and not m.parent then g = m.key end end
 S.work_open[g] = true
 S.redraw()
 snap("open")
