@@ -17,6 +17,7 @@ local stream = require("hellion.anim.stream")
 local fold = require("hellion.anim.fold")
 local enter = require("hellion.anim.enter")
 local overlay = require("hellion.anim.overlay")
+local work = require("hellion.anim.work")
 
 local M = {
   color = color,
@@ -24,6 +25,7 @@ local M = {
   fold = fold,
   enter = enter,
   overlay = overlay,
+  work = work,
 }
 
 M.PRESET_ORDER = { "snappy", "expressive", "minimal", "off" }
@@ -115,6 +117,10 @@ M.defaults = {
     max_wait_ms = 360,   -- cap total stagger queue depth so big bursts stay snappy
     fade_ms = 180,       -- fade-in duration for each landing tool row
     chain = true,        -- newly landing tool turns previous entering tool solid
+  },
+  work = {
+    out_ms = 200,        -- the folded block's old step fades out, then new text streams in
+    in_ms = 220,         -- a tool joining the step fades in
   },
   status = {
     fade = true,
@@ -290,6 +296,7 @@ function M.attach(S, opts)
   controller.register("stream", stream)
   controller.register("enter", enter)
   controller.register("fold", fold)
+  controller.register("work", work)
   controller.register("overlay", overlay.create(S))
 
   function S.spin_draw()

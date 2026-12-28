@@ -524,6 +524,14 @@ end
 
 -- The folded block's one-line glimpse of its current step: a status mark,
 -- the tool, and what it does, dim, cut to the width.
+-- r on the work band, across the text width (the folded block is one piece)
+local function band_row(r, w)
+  local c = {}
+  for k, v in pairs(r) do if k ~= "sig" then c[k] = v end end
+  c.band, c.band_w, c.band_from = "HellionWorkBand", w, 0
+  return c
+end
+
 local function compact_step(it, w)
   local mark, mhl
   if it.kind == "task" then mark, mhl = "◇", "HellionDim"
@@ -576,7 +584,7 @@ local function render_work(items, open, w)
   table.sort(order, function(a, b) return names[a] > names[b] end)
   for _, name in ipairs(order) do put(("  %s %d"):format(name, names[name]), "HellionDim") end
   -- the band starts after the arrow and its space
-  return { row(text, hls, { pre = PRE, band = "HellionWorkBand", band_w = w, band_from = #(open and "▾ " or "▸ ") }) }
+  return { row(text, hls, { pre = PRE, band = "HellionWorkBand", band_w = w, band_from = open and #"▾ " or 0 }) }
 end
 
 -- How many of the newest steps the folded block shows under its narration.
@@ -1073,9 +1081,10 @@ local function build(S)
       emit(ulist, t.id, "user", t.user, t)
     end
     if not closed or not t.user then
+      local hold_text
       for si, seg in ipairs(t.segs) do
         if seg.kind == "item" then
-          emit_text(seg.item, t)
+          if seg.item ~= hold_text then emit_text(seg.item, t) end
         else
           local g = seg.key
           local open = S.work_open[g] == true
@@ -1110,20 +1119,50 @@ local function build(S)
             if cur then emit_child(cur) end
             for _, it in ipairs(after) do emit_child(it) end
           else
-            -- folded: one compact line for the current step, replaced in place,
-            -- then the latest narration as plain text, where the next text
-            -- streams in (so a new narration, or the answer, takes its place)
-            local step
-            for i = #seg.items, 1, -1 do
-              local it = seg.items[i]
-              if it.kind == "tool" or it.kind == "task" then step = it; break end
-            end
-            if step then
-              emit({ compact_step(step, w) }, g, "work", nil, t, g)
-            end
+            -- folded: one component on one band. The header, then the current
+            -- step: its narration and, under it, the tools it led to. When new
+            -- text starts the step fades out and the text streams in its place;
+            -- the band reaches the text only once a tool shows it was narration.
             local nxt = t.segs[si + 1]
             local superseded = nxt and nxt.kind == "item" and nxt.item.kind == "text"
-            if cur and not superseded then emit_text(cur, t) end
+            if superseded then
+              if anim.work.leave(S, g) then
+                local out = anim.work.out_rows(S, g)
+                if out then emit(out, g, "work", nil, t, g) end
+                hold_text = nxt.item
+              end
+            else
+              local live = ti == #S.turns and S.row_state and S.row_state() and true or false
+              local step_rows = {}
+              local function put(list, key, kind, item)
+                for _, r in ipairs(list) do step_rows[#step_rows + 1] = r end
+                emit(list, key, kind, item, t, g)
+              end
+              put({ band_row(row("", {}, { pre = PRE }), w) }, g, "work", nil)
+              if cur then
+                local list = (cur.live or anim.stream.active(cur)) and live_rows(S, cur, w)
+                  or cached(table.concat({ "a", cur.id, w, #cur.text, S.diagram_epoch }, ":"),
+                    function() return md.markdown_rows(cur.text, PRE, w - 2, nil, S.diagram_source) end)
+                local banded = {}
+                for i, r in ipairs(list) do banded[i] = band_row(r, w) end
+                put(banded, cur.id, "text", cur)
+              end
+              local steps = {}
+              for _, it in ipairs(after) do
+                if it.kind == "tool" or it.kind == "task" then steps[#steps + 1] = it end
+              end
+              local from = math.max(1, #steps - M.PEEK + 1)
+              if from > 1 then
+                put({ band_row(row(("    … %d earlier"):format(from - 1),
+                  { { 0, #("    … %d earlier"):format(from - 1), "HellionDim" } }, { pre = PRE }), w) }, g, "work", nil)
+              end
+              for i = from, #steps do
+                local it = steps[i]
+                put({ anim.work.fade_in(S, it.id, band_row(compact_step(it, w), w), live) }, it.id, "work", it)
+              end
+              put({ band_row(row("", {}, { pre = PRE }), w) }, g, "work", nil)
+              anim.work.showing(S, g, step_rows)
+            end
           end
         end
       end
