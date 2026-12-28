@@ -49,7 +49,8 @@ end
 -- (a colorscheme or palette change makes new ramps)
 function M.forget_colors() ramps = {} end
 
-local function at(rows, t)
+-- rows at t of the way from gone (0) to as drawn (1)
+function M.at(rows, t)
   rows = rows or {}
   if t >= 1 then return rows end
   local step = math.floor(color.clamp(t, 0, 1) * STEPS + 0.5)
@@ -76,12 +77,10 @@ end
 local function frame(s)
   if not s.t0 then return s.rows end
   local t = color.clamp((vim.uv.now() - s.t0) / math.max(1, s.dur), 0, 1)
-  if t >= 1 then
-    s.t0, s.from = nil, nil
-    return s.rows
-  end
-  if t < 0.5 then return at(s.from, 1 - color.ease.in_out_cubic(t * 2)) end
-  return at(s.rows, color.ease.in_out_cubic((t - 0.5) * 2))
+  -- (only tick ends a swap: it redraws then, for what waits on the end)
+  if t >= 1 then return s.rows end
+  if t < 0.5 then return M.at(s.from, 1 - color.ease.in_out_cubic(t * 2)) end
+  return M.at(s.rows, color.ease.in_out_cubic((t - 0.5) * 2))
 end
 
 function M.show(S, slot, key, rows)

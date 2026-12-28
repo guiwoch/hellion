@@ -121,7 +121,7 @@ M.defaults = {
     chain = true,        -- newly landing tool turns previous entering tool solid
   },
   work = {
-    in_ms = 220,         -- a tool joining the folded block's step fades in
+    in_ms = 320,         -- a tool joining the folded block's step fades in
   },
   swap = {
     ms = 640,            -- a whole swap: the old darkens until gone, then the new brightens

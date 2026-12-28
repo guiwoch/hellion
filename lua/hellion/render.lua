@@ -1128,10 +1128,8 @@ local function build(S)
             local trailing = nxt and nxt.kind == "item" and nxt.item.kind == "text" and nxt.item or nil
             local slot = "step:" .. g
             local out
-            if trailing and trailing.live then
-              out = anim.swap.held(S, slot)
-              hold_text = trailing
-            elseif trailing then
+            if trailing and trailing.live then hold_text = trailing end
+            if trailing and not trailing.live then
               -- the answer: the step gives way to it, and it stays as text
               -- outside the band once the swap is done
               local shown = anim.swap.key(S, slot)
@@ -1144,17 +1142,34 @@ local function build(S)
                 if anim.swap.active(S, slot) then hold_text = trailing else out = nil end
               end
             else
+              local key = cur and cur.id or g
               local step_rows = { band_row(row("", {}, { pre = PRE }), w) }
               if cur then
                 local list = cached(table.concat({ "a", cur.id, w, #cur.text, S.diagram_epoch }, ":"),
                   function() return md.markdown_rows(cur.text, PRE, w - 2, nil, S.diagram_source) end)
                 for _, r in ipairs(list) do step_rows[#step_rows + 1] = band_row(r, w) end
               end
-              -- (for now only the narration: the tools come back once the
-              -- step's own transition is right)
-              local key = cur and cur.id or g
-              if not cur then step_rows = {} end
-              if cur then step_rows[#step_rows + 1] = band_row(row("", {}, { pre = PRE }), w) end
+              -- its tools wait for the narration to be in, then fade in one by
+              -- one; being part of the step, they fade out with it
+              local shown = anim.swap.key(S, slot)
+              local swapping = S.anim and S.anim.cfg.enabled
+                and ((shown and shown ~= key) or anim.swap.active(S, slot))
+              if not swapping then
+                local live = ti == #S.turns and S.row_state and S.row_state() and true or false
+                local steps = {}
+                for _, it in ipairs(after) do
+                  if it.kind == "tool" or it.kind == "task" then steps[#steps + 1] = it end
+                end
+                local from = math.max(1, #steps - M.PEEK + 1)
+                if from > 1 then
+                  local more = ("  … %d earlier"):format(from - 1)
+                  step_rows[#step_rows + 1] = band_row(row(more, { { 0, #more, "HellionDim" } }, { pre = PRE }), w)
+                end
+                for i = from, #steps do
+                  step_rows[#step_rows + 1] = anim.work.fade_in(S, steps[i].id, band_row(compact_step(steps[i], w), w), live)
+                end
+              end
+              step_rows[#step_rows + 1] = band_row(row("", {}, { pre = PRE }), w)
               out = anim.swap.show(S, slot, key, step_rows)
             end
             if out and #out > 0 then emit(out, g, "work", nil, t, g) end
