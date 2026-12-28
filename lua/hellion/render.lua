@@ -541,17 +541,35 @@ local function render_work(items, open, w)
     text = text .. s
   end
   put(open and "▾ " or "▸ ", "HellionDim")
-  put(("%d tool call%s"):format(tools, tools == 1 and "" or "s"), "HellionWork")
+  put("work", "HellionWork")
+  put((" · %d step%s"):format(tools, tools == 1 and "" or "s"), "HellionWork")
   if thoughts > 0 then put((" · %d thought%s"):format(thoughts, thoughts == 1 and "" or "s"), "HellionWork") end
   if failed > 0 then put((" · %d failed"):format(failed), "HellionToolError") end
-  if running then put(" · running " .. running, "HellionToolName") end
-  if not open then
-    put("  ", "HellionDim")
-    table.sort(order, function(a, b) return names[a] > names[b] end)
-    for _, name in ipairs(order) do put(("  %s %d"):format(name, names[name]), "HellionDim") end
-  end
+  if running and open then put(" · running " .. running, "HellionToolName") end
+  put("  ", "HellionDim")
+  table.sort(order, function(a, b) return names[a] > names[b] end)
+  for _, name in ipairs(order) do put(("  %s %d"):format(name, names[name]), "HellionDim") end
   -- the band starts after the arrow and its space
   return { row(text, hls, { pre = PRE, band = "HellionWorkBand", band_w = w, band_from = #(open and "▾ " or "▸ ") }) }
+end
+
+-- How many of the newest steps the folded block shows under its narration.
+M.PEEK = 3
+
+-- A turn's work block, split for the folded view: the narrations and steps
+-- before the latest narration (the history), that narration, and what came
+-- after it.
+function M.work_parts(items)
+  local cur
+  for i = #items, 1, -1 do
+    if items[i].kind == "text" then cur = i; break end
+  end
+  local hist, after = {}, {}
+  for i, it in ipairs(items) do
+    if cur and i < cur then hist[#hist + 1] = it
+    elseif not cur or i > cur then after[#after + 1] = it end
+  end
+  return hist, cur and items[cur] or nil, after
 end
 
 -- What an open group of tool calls holds is a tree node under the group's
@@ -580,28 +598,35 @@ local function turns_of(list)
       cur.body[#cur.body + 1] = item
     end
   end
+  -- One work block per turn: every step, thought and inline task, and the
+  -- narration between them (text with more work after it). Asks, approvals
+  -- and the answer (the text after the last step) stay outside, after it.
   for _, t in ipairs(turns) do
-    local segs, run, tools, wg = {}, {}, 0, 0
-    local function flush()
-      if #run == 0 then return end
-      if tools > 0 and #run > 1 then
-        wg = wg + 1
-        segs[#segs + 1] = { kind = "work", key = "work:" .. t.id .. ":" .. wg, items = run }
-      else
-        for _, it in ipairs(run) do segs[#segs + 1] = { kind = "item", item = it } end
-      end
-      run, tools = {}, 0
+    local last = 0
+    for i, it in ipairs(t.body) do
+      if is_work_item(it) then last = i end
     end
-    for _, it in ipairs(t.body) do
-      if is_work_item(it) then
-        run[#run + 1] = it
+    local block, tools = {}, 0
+    for i, it in ipairs(t.body) do
+      if is_work_item(it) or (i < last and it.kind == "text" and not it.summary) then
+        block[#block + 1] = it
         if it.kind == "tool" then tools = tools + 1 end
+      end
+    end
+    local segs, placed = {}, false
+    local grouped = tools > 0 and #block > 1
+    local in_block = {}
+    if grouped then for _, it in ipairs(block) do in_block[it] = true end end
+    for _, it in ipairs(t.body) do
+      if in_block[it] then
+        if not placed then
+          placed = true
+          segs[#segs + 1] = { kind = "work", key = "work:" .. t.id, items = block }
+        end
       else
-        flush()
         segs[#segs + 1] = { kind = "item", item = it }
       end
     end
-    flush()
     t.segs = segs
   end
   return turns
@@ -912,14 +937,15 @@ local function build(S)
     if not S.cache[key] then S.cache[key] = fn() end
     return S.cache[key]
   end
-  local rows, last_kind = {}, nil
+  local rows, last_kind, last_parent = {}, nil, nil
+  S.work_hist_n = S.work_hist_n or {}
   S.marks, S.key_first = {}, {}
   -- parent: the key of the tree node the rows nest under; body: the guide
   -- char the node draws down its own body (see tree.lua). A gap row between
   -- nested nodes carries the guide too.
   local function emit(list, key, kind, item, turn, parent, body)
-    local tight = kind == "tool" or (kind == "thought" and parent ~= nil)
-    local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or (last_kind == "thought" and parent ~= nil)))
+    local tight = kind == "tool" or (parent ~= nil and (kind ~= "text" or last_kind == "work"))
+    local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or last_parent ~= nil))
       or (S.thought_bottom and S.thought_live and kind == "working" and S.tail_live == "thought")
     if #rows > 0 and not no_gap then
       local m = { key = key, kind = "gap", item = item, turn = turn, off = -1, parent = parent,
@@ -936,7 +962,7 @@ local function build(S)
       rows[#rows + 1] = r
       S.marks[#rows] = m
     end
-    last_kind = kind
+    last_kind, last_parent = kind, parent
   end
   local main, pending = {}, {}
   for _, it in ipairs(S.items) do
@@ -1026,24 +1052,65 @@ local function build(S)
           emit_text(seg.item, t)
         else
           local g = seg.key
-          local open = S.work_open[g]
-          if open == nil then open = ti == #S.turns and si == #t.segs end
+          local open = S.work_open[g] == true
           local wfold = anim.fold.active(S, g)
           emit(render_work(seg.items, open, w), g, "work", nil, t)
-          if open or wfold then
-            local child_start = #rows + 1
-            local wi = w - #GROUP_IN[1]
-            for _, it in ipairs(seg.items) do
-              if it.kind == "task" then
-                emit(indented(cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)),
-                  it.id, "task", it, t, g)
-              elseif it.kind == "tool" then
-                emit_tool(it, t, g, wi)
-              elseif it.kind == "thought" then
-                emit_thought(it, t, g, wi)
-              end
+          local wi = w - #GROUP_IN[1]
+          local hist, cur, after = M.work_parts(seg.items)
+          local function emit_child(it)
+            if it.kind == "task" then
+              emit(indented(cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)),
+                it.id, "task", it, t, g)
+            elseif it.kind == "tool" then
+              emit_tool(it, t, g, wi)
+            elseif it.kind == "thought" then
+              emit_thought(it, t, g, wi)
+            elseif it.kind == "text" then
+              local list = (it.live or anim.stream.active(it)) and live_rows(S, it, wi, PRE)
+                or cached(table.concat({ "n", it.id, wi, #it.text, S.diagram_epoch }, ":"),
+                  function() return md.markdown_rows(it.text, PRE, wi - 2, nil, S.diagram_source) end)
+              emit(indented(list), it.id, "text", it, t, g)
             end
+          end
+          if open or wfold then
+            -- opened: the history unrolls between the header and the latest
+            -- narration, which stays where it was
+            anim.work.forget(S, g)
+            local child_start = #rows + 1
+            for _, it in ipairs(hist) do emit_child(it) end
+            S.work_hist_n[g] = #rows - child_start + 1
             anim.fold.clip_range(S, g, rows, S.marks, S.key_first, child_start)
+          end
+          -- folded, it tells the story: what is leaving folds up into the
+          -- header, then the latest narration and its newest steps
+          local shown = {}
+          if not open then
+            local ghosts = anim.work.ghost_rows(S, g)
+            if #ghosts > 0 then emit(ghosts, g, "work", nil, t, g) end
+          end
+          if cur then shown[#shown + 1] = cur end
+          local steps = {}
+          for _, it in ipairs(after) do
+            if open or it.kind ~= "thought" then steps[#steps + 1] = it end
+          end
+          local from = open and 1 or math.max(1, #steps - M.PEEK + 1)
+          for i = from, #steps do shown[#shown + 1] = steps[i] end
+          local first_of = {}
+          for _, it in ipairs(shown) do
+            first_of[it.id] = #rows + 1
+            emit_child(it)
+            first_of[it.id] = { first_of[it.id], #rows }
+          end
+          if not open and not wfold then
+            local ids = {}
+            for _, it in ipairs(shown) do ids[#ids + 1] = it.id end
+            anim.work.track(S, g, ids, function(id)
+              local span, out = first_of[id], {}
+              for ri = span[1], span[2] do
+                if S.marks[ri] and S.marks[ri].kind ~= "gap" then out[#out + 1] = rows[ri] end
+              end
+              return out
+            end)
           end
         end
       end
