@@ -1,5 +1,5 @@
 -- Hellion session orchestrator: state, transcript window/buffer, keymaps,
--- reload loop, spinner, and hot-reload (exit 75).
+-- reload loop, spinner, and :HellionReload (exit 75).
 local api = vim.api
 local md = require("hellion.markdown")
 local render = require("hellion.render")
@@ -438,9 +438,8 @@ function M.start(opts)
     callback = function() vim.schedule(function() S.load(start) end) end })
   vim.defer_fn(function() if #S.items == 0 then S.load(start) end end, 1500)
 
-  -- Hot reload (watches lua/hellion/) -----------------------------------------
+  -- Reload (:HellionReload) ------------------------------------------------------
   if resume and opts.root then
-    local timer = vim.uv.new_timer()
     local function check_syntax()
       for _, f in ipairs(vim.fn.glob(opts.root .. "/lua/hellion/**/*.lua", false, true)) do
         local ok, err = loadfile(f)
@@ -478,22 +477,15 @@ function M.start(opts)
     end
     api.nvim_create_user_command("HellionReload", function() restart() end,
       { desc = "Reload Hellion in place on the current session" })
-
-    for _, dir in ipairs({
-      opts.root .. "/lua/hellion",
-      opts.root .. "/lua/hellion/anim",
-      opts.root .. "/lua/hellion/drivers",
-    }) do
-      local w = vim.uv.fs_stat(dir) and vim.uv.new_fs_event()
-      if w then
-        w:start(dir, {}, function(_, name)
-          if name and name:match("%.lua$") then
-            timer:start(300, 0, vim.schedule_wrap(restart))
-          end
-        end)
-      end
-    end
   end
+
+  -- The config applies in place (hellion/config.lua); core code changes wait
+  -- for :HellionReload, so work in progress never restarts a live session.
+  require("hellion.config").on_change(function()
+    if not api.nvim_win_is_valid(win) then return end
+    S.invalidate(true)
+    S.redraw({ stay = true })
+  end)
 
   return S
 end

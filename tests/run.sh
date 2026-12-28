@@ -46,6 +46,7 @@ for case_file in "${CASES[@]}"; do
     HELLION_CWD="$work_dir" \
     HELLION_REWIND_LOG="$run_dir/rewind.log" \
     XDG_STATE_HOME="$state_dir" \
+    XDG_CONFIG_HOME="$run_dir/config" \
     HT_OUT="$out_file" \
     nvim --headless -u NONE --cmd "set columns=140 lines=40" -c "luafile $case_file"
     rc=$?

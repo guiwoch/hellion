@@ -15,6 +15,9 @@ local function acp_cmd_for(provider)
   else return vim.split(provider, "%s+", { trimempty = true }) end
 end
 
+-- the user's config, applied in place whenever it changes (hellion/config.lua)
+require("hellion.config").setup()
+
 -- the launcher's title until a session names it, and Hellion with the
 -- programs around it (lua/hellion/integrations/)
 require("hellion.title").set()

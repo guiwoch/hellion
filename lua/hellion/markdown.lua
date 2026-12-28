@@ -11,16 +11,23 @@ M.TEXT_RENDERERS = { mermaid = { "mermaid-ascii", "-p", "0", "-x", "4", "-y", "1
 local width = vim.fn.strdisplaywidth
 M.width = width
 
--- Gruber Darker palette
-local C = {
+-- Gruber Darker palette (the config's `palette` overrides it, see config.lua)
+local BASE = {
   bg1 = "#1f1f1f", bg2 = "#282828", bg3 = "#453d41", fg = "#e4e4ef", fg2 = "#f5f5f5",
   dim = "#6a6a6a", yellow = "#ffdd33", brown = "#cc8c3c", quartz = "#95a99f",
   niagara = "#96a6c8", teal = "#00cccc", wisteria = "#9e95c7", green = "#73c936", red = "#f43841",
 }
 
+local C = BASE
+
 local function hl(name, spec) api.nvim_set_hl(0, name, spec) end
 
+-- Sets every highlight group from the palette, then the config's own groups.
+-- Runs again when the config changes, so it reads the config each time.
 function M.highlights()
+  local cfg = require("hellion.config").values
+  C = vim.tbl_extend("force", BASE, cfg.palette)
+  M.MAX_WIDTH, M.MAX_OUTPUT = cfg.max_width, cfg.max_output
   hl("HellionText", { fg = C.fg })
   hl("HellionBold", { fg = C.fg2, bold = true })
   hl("HellionItalic", { fg = C.fg, italic = true })
@@ -78,6 +85,7 @@ function M.highlights()
   hl("HellionUserQuote", { fg = C.quartz, bg = C.bg2, italic = true })
   hl("HellionUserQuoteTag", { fg = C.wisteria, bg = C.bg2, bold = true })
   require("hellion.anim").setup_highlights()
+  for name, spec in pairs(cfg.highlights) do pcall(hl, name, spec) end
 end
 
 function M.clock(secs)
