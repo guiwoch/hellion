@@ -559,7 +559,7 @@ end
 local function render_work(items, open, w)
   local tools, thoughts, names, order, failed, running = 0, 0, {}, {}, 0, nil
   for _, it in ipairs(items) do
-    if it.kind == "tool" then
+    if it.kind == "tool" and not it.ask then
       tools = tools + 1
       if not names[it.name] then order[#order + 1] = it.name end
       names[it.name] = (names[it.name] or 0) + 1
@@ -611,8 +611,10 @@ end
 local GROUP_IN = { "  ", "Normal" }
 local indented = tree.nest
 
+-- (an approval waits outside the block, in plain sight; answered, it is one
+-- more thing that happened. A question always stays outside.)
 local function is_work_item(it)
-  return (it.kind == "tool" and not it.ask)
+  return (it.kind == "tool" and (not it.ask or (it.ask.permission and it.output ~= nil)))
     or it.kind == "thought"
     or (it.kind == "task" and it.inline)
 end
@@ -633,34 +635,47 @@ local function turns_of(list)
     end
   end
   -- One work block per turn: every step, thought and inline task, and the
-  -- narration between them (text with more work after it). Asks, approvals
+  -- narration between them (text with more work after it). A waiting approval
   -- and the answer (the text after the last step) stay outside, after it.
+  -- A question splits the turn: the text right before it is what it asks
+  -- about, so that stays in sight too, and the work after it is a new block.
   for _, t in ipairs(turns) do
-    local last = 0
-    for i, it in ipairs(t.body) do
-      if is_work_item(it) then last = i end
-    end
-    local block, tools = {}, 0
-    for i, it in ipairs(t.body) do
-      if is_work_item(it) or (i < last and it.kind == "text" and not it.summary) then
-        block[#block + 1] = it
-        if it.kind == "tool" then tools = tools + 1 end
+    local segs, part, nblock = {}, {}, 0
+    local function flush()
+      local last, block, tools, in_block = 0, {}, 0, {}
+      for i, it in ipairs(part) do
+        if is_work_item(it) then last = i end
       end
-    end
-    local segs, placed = {}, false
-    local grouped = tools > 0 and #block > 1
-    local in_block = {}
-    if grouped then for _, it in ipairs(block) do in_block[it] = true end end
-    for _, it in ipairs(t.body) do
-      if in_block[it] then
-        if not placed then
-          placed = true
-          segs[#segs + 1] = { kind = "work", key = "work:" .. t.id, items = block }
+      for i, it in ipairs(part) do
+        if is_work_item(it) or (i < last and it.kind == "text" and not it.summary) then
+          block[#block + 1] = it
+          if it.kind == "tool" and not it.ask then tools = tools + 1 end
         end
-      else
+      end
+      if tools > 0 and #block > 1 then
+        for _, it in ipairs(block) do in_block[it] = true end
+      end
+      local placed = false
+      for _, it in ipairs(part) do
+        if not in_block[it] then
+          segs[#segs + 1] = { kind = "item", item = it }
+        elseif not placed then
+          placed, nblock = true, nblock + 1
+          segs[#segs + 1] = { kind = "work", items = block,
+            key = "work:" .. t.id .. (nblock > 1 and (":" .. nblock) or "") }
+        end
+      end
+      part = {}
+    end
+    for _, it in ipairs(t.body) do
+      if it.kind == "tool" and it.ask and not it.ask.permission then
+        flush()
         segs[#segs + 1] = { kind = "item", item = it }
+      else
+        part[#part + 1] = it
       end
     end
+    flush()
     t.segs = segs
   end
   return turns
@@ -1158,7 +1173,7 @@ local function build(S)
                 local live = ti == #S.turns and S.row_state and S.row_state() and true or false
                 local steps = {}
                 for _, it in ipairs(after) do
-                  if it.kind == "tool" or it.kind == "task" then steps[#steps + 1] = it end
+                  if (it.kind == "tool" and not it.ask) or it.kind == "task" then steps[#steps + 1] = it end
                 end
                 local from = math.max(1, #steps - M.PEEK + 1)
                 if from > 1 then
