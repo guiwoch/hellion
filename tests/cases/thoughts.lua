@@ -75,7 +75,7 @@ T.pass("thought: optional live-expanded top mode keeps ∵ Thinking at top with 
 api.nvim_buf_set_lines(cb, 0, -1, false, { "thinktools" })
 S.send()
 T.wait(3000, function() return S.effective() == "idle" and T.find_line(tb, "All done with tools.") ~= nil end, "thinktools turn")
-local work_l = T.find_line(tb, "2 tool calls")
+local work_l = T.find_line(tb, "work · 2 steps")
 T.assert(work_l ~= nil, "work bar missing:\n" .. T.text(tb))
 local work_txt = api.nvim_buf_get_lines(tb, work_l - 1, work_l, false)[1]
 T.assert(work_txt:find("3 thoughts", 1, true), "all 3 adjacent thoughts should fold into work bar: " .. work_txt)
@@ -91,14 +91,21 @@ T.assert(T.find_line(tb, "First thought before tools.") ~= nil and T.find_line(t
   "all 3 thoughts should appear inside the opened work group")
 T.pass("thought + tools: adjacent thoughts collapse into work bar, no stuck running tool")
 
--- 3b. A live thought after a tool call stays inside the open work group instead
--- of collapsing the group mid-turn
+-- 3b. A live thought after a tool call joins the work block and leaves it as it
+-- was: folded by default, open if you opened it
 S.items[#S.items + 1] = { kind = "user", id = "u-live-th", ts = "15:58", text = "live check" }
 S.items[#S.items + 1] = { kind = "tool", id = "lt-1", ts = "15:58", name = "Read", hint = "a.lua", output = { lang = "", body = "ok" } }
 S.items[#S.items + 1] = { kind = "thought", id = "lth-1", ts = "15:58", text = "Thinking about next step.", live = true }
 S.redraw()
-T.assert(T.find_line(tb, "▾ 1 tool call · 1 thought") ~= nil, "work group should stay open when a live thought follows a tool:\n" .. T.text(tb))
-T.pass("live thought after tool keeps work group open without collapsing")
+T.assert(T.find_line(tb, "▸ work · 1 step · 1 thought") ~= nil, "the work block should start folded:\n" .. T.text(tb))
+T.assert(not T.find_line(tb, "Thinking about next step."), "a live thought stays in the folded block:\n" .. T.text(tb))
+S.work_open["work:u-live-th"] = true
+S.redraw()
+S.items[#S.items].text = S.items[#S.items].text .. " And more."
+S.redraw()
+T.assert(T.find_line(tb, "▾ work · 1 step · 1 thought") ~= nil, "an open block should stay open while a thought grows:\n" .. T.text(tb))
+S.work_open["work:u-live-th"] = nil
+T.pass("a live thought after a tool leaves the block folded or open, as it was")
 
 -- 4. Running tool at the end keeps the dedicated bottom working row anchored,
 -- omitting the duplicate tool activity suffix; when something sits below it,

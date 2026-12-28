@@ -959,8 +959,9 @@ local function build(S)
   -- char the node draws down its own body (see tree.lua). A gap row between
   -- nested nodes carries the guide too.
   local function emit(list, key, kind, item, turn, parent, body)
-    local tight = kind == "tool" or (parent ~= nil and (kind ~= "text" or last_kind == "work"))
-    local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or last_parent ~= nil))
+    local tight = kind == "tool"
+      or (parent ~= nil and (kind == "thought" or kind == "work" or (kind == "text" and last_kind == "work")))
+    local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or (last_parent ~= nil and last_kind ~= "task")))
       or (S.thought_bottom and S.thought_live and kind == "working" and S.tail_live == "thought")
     if #rows > 0 and not no_gap then
       local m = { key = key, kind = "gap", item = item, turn = turn, off = -1, parent = parent,
