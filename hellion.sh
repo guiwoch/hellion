@@ -80,7 +80,7 @@ if [ "$mode" = --acp ] || [ "$mode" = --launch ] || [ "$mode" = --sessions ]; th
       *)      echo "$1" ;;
     esac
   }
-  # Exit 75: hot reload or switching provider/cwd from the session launcher.
+  # Exit 75: :HellionReload or switching provider/cwd from the session launcher.
   mkdir -p "${XDG_RUNTIME_DIR:-/tmp}/hellion"
   export HELLION_RESUME=${XDG_RUNTIME_DIR:-/tmp}/hellion/resume.$$
   sid=${HELLION_SESSION_ID:-}
