@@ -117,14 +117,14 @@ M.defaults = {
     enabled = true,
     stagger_ms = 75,     -- delay between consecutive tools arriving in a burst
     max_wait_ms = 360,   -- cap total stagger queue depth so big bursts stay snappy
-    fade_ms = 300,       -- fade-in duration for each landing tool row
+    fade_ms = 180,       -- fade-in duration for each landing tool row
     chain = true,        -- newly landing tool turns previous entering tool solid
   },
   work = {
-    in_ms = 400,         -- a tool joining the folded block's step fades in
+    in_ms = 220,         -- a tool joining the folded block's step fades in
   },
   swap = {
-    ms = 720,            -- a whole swap: the old fades out, then the new fades in
+    ms = 640,            -- a whole swap: the old darkens until gone, then the new brightens
   },
   status = {
     fade = true,

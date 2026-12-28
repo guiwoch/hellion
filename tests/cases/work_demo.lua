@@ -19,7 +19,7 @@ local function snap(tag)
 end
 vim.api.nvim_buf_set_lines(cb, 0, -1, false, { "anim work" })
 S.send()
-T.wait(8000, function() return T.find_line(tb, "Install into the user prefix") ~= nil end, "mid turn")
+T.wait(8000, function() return T.find_line(tb, "three versions behind") ~= nil end, "mid turn")
 snap("mid turn")
 T.wait(20000, function() return S.effective() == "idle" and T.find_line(tb, "Done: the adapter") ~= nil end, "turn end")
 vim.wait(600)

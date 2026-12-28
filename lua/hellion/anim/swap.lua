@@ -17,19 +17,57 @@ local function cfg_of(S)
   return cfg and cfg.enabled and cfg or nil
 end
 
+-- Fades: every colour in a row goes from the row's own background to itself,
+-- in STEPS steps, so at 0 the text is truly gone and at STEPS it is as drawn.
+local STEPS = 16
+local ramps = {}
+
+local function hex(n) return n and ("#%06x"):format(n) or nil end
+local function hl_of(name)
+  local ok, h = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
+  return ok and h or {}
+end
+
+local function ramp_for(group, bg)
+  local key = group .. bg
+  if ramps[key] then return ramps[key] end
+  local h = hl_of(group)
+  local fg = hex(h.fg) or hex(hl_of("HellionText").fg) or "#e4e4ef"
+  local id = 0
+  for _ in pairs(ramps) do id = id + 1 end
+  local r = {}
+  for i = 0, STEPS do
+    local name = ("HellionSwap%d_%d"):format(id, i)
+    vim.api.nvim_set_hl(0, name, { fg = color.lerp_hex(bg, fg, i / STEPS), bg = hex(h.bg),
+      bold = h.bold, italic = h.italic, underline = h.underline, strikethrough = h.strikethrough })
+    r[i] = name
+  end
+  ramps[key] = r
+  return r
+end
+
+-- (a colorscheme or palette change makes new ramps)
+function M.forget_colors() ramps = {} end
+
 local function at(rows, t)
   rows = rows or {}
   if t >= 1 then return rows end
-  if not color.R.text_fade then color.setup() end
-  local hl = color.pick(color.R.text_fade, t)
+  local step = math.floor(color.clamp(t, 0, 1) * STEPS + 0.5)
+  local page = hex(hl_of("Normal").bg) or "#181818"
+  local band = hex(hl_of("HellionWorkBand").bg) or page
   local out = {}
   for i, r in ipairs(rows) do
     local c = {}
     for k, v in pairs(r) do if k ~= "sig" then c[k] = v end end
-    c.hls = vim.list_extend({}, r.hls or {})
-    if hl and c.text and #c.text > 0 then c.hls[#c.hls + 1] = { 0, #c.text, hl, 160 } end
-    -- a blank-looking row keeps its place but drops its tail and images
-    if t <= 0 then c.tail, c.imgs = nil, nil end
+    local bg = r.band and band or page
+    c.hls = {}
+    if c.text and #c.text > 0 then
+      c.hls[1] = { 0, #c.text, ramp_for("HellionText", bg)[step], 90 }
+    end
+    for _, h in ipairs(r.hls or {}) do
+      c.hls[#c.hls + 1] = { h[1], h[2], ramp_for(h[3], bg)[step], h[4] }
+    end
+    if step == 0 then c.tail, c.imgs = nil, nil end
     out[i] = c
   end
   return out
