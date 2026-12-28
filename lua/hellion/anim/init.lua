@@ -18,6 +18,7 @@ local fold = require("hellion.anim.fold")
 local enter = require("hellion.anim.enter")
 local overlay = require("hellion.anim.overlay")
 local work = require("hellion.anim.work")
+local swap = require("hellion.anim.swap")
 
 local M = {
   color = color,
@@ -26,6 +27,7 @@ local M = {
   enter = enter,
   overlay = overlay,
   work = work,
+  swap = swap,
 }
 
 M.PRESET_ORDER = { "snappy", "expressive", "minimal", "off" }
@@ -119,8 +121,10 @@ M.defaults = {
     chain = true,        -- newly landing tool turns previous entering tool solid
   },
   work = {
-    out_ms = 200,        -- the folded block's old step fades out, then new text streams in
-    in_ms = 220,         -- a tool joining the step fades in
+    in_ms = 220,         -- a tool joining the folded block's step fades in
+  },
+  swap = {
+    ms = 460,            -- a whole swap: the old fades out, then the new fades in
   },
   status = {
     fade = true,
@@ -297,6 +301,7 @@ function M.attach(S, opts)
   controller.register("enter", enter)
   controller.register("fold", fold)
   controller.register("work", work)
+  controller.register("swap", swap)
   controller.register("overlay", overlay.create(S))
 
   function S.spin_draw()
