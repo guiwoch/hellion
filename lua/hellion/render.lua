@@ -52,6 +52,7 @@ end
 function M.thought_is_open(S, item)
   local v = S.open_tools[item.id]
   if v ~= nil then return v end
+  if not S.thought_live then return false end
   return item.live == true or S.fading_thought == item.id or anim.stream.active(item)
 end
 
@@ -521,9 +522,9 @@ local function render_tool(S, item, w)
   return anim.enter.decorate(S, item, anim.fold.clip_rows(S, item.id, rows, false))
 end
 
-local function render_work(turn, open, w)
-  local tools, thoughts, notes, names, order, failed, running = 0, 0, 0, {}, {}, 0, nil
-  for _, it in ipairs(turn.work) do
+local function render_work(items, open, w)
+  local tools, thoughts, names, order, failed, running = 0, 0, {}, {}, 0, nil
+  for _, it in ipairs(items) do
     if it.kind == "tool" then
       tools = tools + 1
       if not names[it.name] then order[#order + 1] = it.name end
@@ -532,8 +533,6 @@ local function render_work(turn, open, w)
       if not it.output then running = it.name end
     elseif it.kind == "thought" then
       thoughts = thoughts + 1
-    elseif it.kind == "text" then
-      notes = notes + 1
     end
   end
   local text, hls = "", {}
@@ -544,7 +543,6 @@ local function render_work(turn, open, w)
   put(open and "▾ " or "▸ ", "HellionDim")
   put(("%d tool call%s"):format(tools, tools == 1 and "" or "s"), "HellionWork")
   if thoughts > 0 then put((" · %d thought%s"):format(thoughts, thoughts == 1 and "" or "s"), "HellionWork") end
-  if notes > 0 then put((" · %d note%s"):format(notes, notes == 1 and "" or "s"), "HellionWork") end
   if failed > 0 then put((" · %d failed"):format(failed), "HellionToolError") end
   if running then put(" · running " .. running, "HellionToolName") end
   if not open then
@@ -560,6 +558,12 @@ end
 -- row (see tree.lua): set in by 2, with the dotted guide.
 local GROUP_IN = { "  ", "Normal" }
 local indented = tree.nest
+
+local function is_work_item(it)
+  return (it.kind == "tool" and not it.ask)
+    or it.kind == "thought"
+    or (it.kind == "task" and it.inline)
+end
 
 local function turns_of(list)
   local turns, cur = {}, nil
@@ -577,17 +581,28 @@ local function turns_of(list)
     end
   end
   for _, t in ipairs(turns) do
-    local first_tool, last_tool = nil, 0
-    for i, it in ipairs(t.body) do
-      if it.kind == "tool" then
-        first_tool = first_tool or i
-        last_tool = i
+    local segs, run, tools, wg = {}, {}, 0, 0
+    local function flush()
+      if #run == 0 then return end
+      if tools > 0 and #run > 1 then
+        wg = wg + 1
+        segs[#segs + 1] = { kind = "work", key = "work:" .. t.id .. ":" .. wg, items = run }
+      else
+        for _, it in ipairs(run) do segs[#segs + 1] = { kind = "item", item = it } end
+      end
+      run, tools = {}, 0
+    end
+    for _, it in ipairs(t.body) do
+      if is_work_item(it) then
+        run[#run + 1] = it
+        if it.kind == "tool" then tools = tools + 1 end
+      else
+        flush()
+        segs[#segs + 1] = { kind = "item", item = it }
       end
     end
-    first_tool = first_tool or (#t.body + 1)
-    t.lead = vim.list_slice(t.body, 1, first_tool - 1)
-    t.work = vim.list_slice(t.body, first_tool, last_tool)
-    t.answer = vim.list_slice(t.body, math.max(last_tool, first_tool - 1) + 1)
+    flush()
+    t.segs = segs
   end
   return turns
 end
@@ -716,7 +731,7 @@ local function render_thought(S, item, w)
   local streaming = item.live or anim.stream.active(item)
   -- In bottom-bar mode, the bottom status row serves as the "∴ Thinking" footer
   -- while live, and "∵ Thought" caps the top once settled.
-  if S.thought_bottom and item.live and open and not folding then
+  if S.thought_bottom and S.thought_live and item.live and open and not folding then
     local body_w = math.max(20, w - width(THOUGHT_GUIDE[1][1]))
     local body = live_rows(S, item, body_w, THOUGHT_GUIDE, "HellionThought")
     if #body > 0 then return body end
@@ -724,7 +739,7 @@ local function render_thought(S, item, w)
   local glyph, preview_hl = anim.fold.thought_head(S, item, open)
   local label = item.live and "Thinking" or "Thought"
   local hls = {
-    { 0, #glyph + #label, "HellionToolName" },
+    { 0, #glyph + #label, "HellionThoughtHead" },
   }
   local head = glyph .. label
   if preview_hl then
@@ -905,7 +920,7 @@ local function build(S)
   local function emit(list, key, kind, item, turn, parent, body)
     local tight = kind == "tool" or (kind == "thought" and parent ~= nil)
     local no_gap = (tight and (last_kind == "tool" or last_kind == "work" or (last_kind == "thought" and parent ~= nil)))
-      or (S.thought_bottom and kind == "working" and S.tail_live == "thought")
+      or (S.thought_bottom and S.thought_live and kind == "working" and S.tail_live == "thought")
     if #rows > 0 and not no_gap then
       local m = { key = key, kind = "gap", item = item, turn = turn, off = -1, parent = parent,
         levels = tree.levels(key, -1, nil, parent) }
@@ -930,7 +945,7 @@ local function build(S)
   end
   -- If the previously live trailing thought just settled in bottom-bar mode,
   -- keep it open while the upward spine wave plays, then auto-fold when done.
-  if S.thought_bottom and S.tail_live == "thought" and S.tail_live_id then
+  if S.thought_bottom and S.thought_live and S.tail_live == "thought" and S.tail_live_id then
     for i = #main, 1, -1 do
       if main[i].id == S.tail_live_id then
         if not main[i].live then S.fading_thought = S.tail_live_id end
@@ -960,9 +975,18 @@ local function build(S)
     if parent then list = indented(list) end
     emit(list, it.id, "thought", it, t, parent, tree.SOLID)
   end
+  local function emit_tool(it, t, parent, tw)
+    local tlist = (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, tw)
+      or cached(table.concat({ "t", it.id, tw, tostring(M.tool_is_open(S, it)),
+        it.output and #it.output.body or -1, it.ask and not it.output and S.ASK.epoch or "" }, ":"),
+        function() return render_tool(S, it, tw) end)
+    if parent then tlist = indented(tlist) end
+    emit(tlist, it.id, "tool", it, t, parent, tree.SOLID)
+  end
   local function emit_text(it, t)
     if it.kind == "task" then return emit_task(it, t) end
     if it.kind == "thought" then return emit_thought(it, t, nil, w) end
+    if it.kind == "tool" then return emit_tool(it, t, nil, w) end
     if it.live or anim.stream.active(it) then return emit(live_rows(S, it, w), it.id, "text", it, t) end
     emit(cached(table.concat({ "a", it.id, w, #it.text, S.diagram_epoch }, ":"),
       function() return md.markdown_rows(it.text, PRE, w - 2, it.summary and "HellionNote" or nil, S.diagram_source) end),
@@ -997,45 +1021,32 @@ local function build(S)
       emit(ulist, t.id, "user", t.user, t)
     end
     if not closed or not t.user then
-      for _, it in ipairs(t.lead) do emit_text(it, t) end
-      if #t.work == 1 then
-        local it = t.work[1]
-        local tlist = (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, w)
-          or cached(table.concat({ "t", it.id, w, tostring(M.tool_is_open(S, it)),
-            it.output and #it.output.body or -1, it.ask and not it.output and S.ASK.epoch or "" }, ":"),
-            function() return render_tool(S, it, w) end)
-        emit(tlist, it.id, "tool", it, t, nil, tree.SOLID)
-      elseif #t.work > 0 then
-        local open = S.work_open[t.id]
-        if open == nil then open = ti == #S.turns and #t.answer == 0 end
-        local g = "work:" .. t.id
-        local wfold = anim.fold.active(S, g)
-        emit(render_work(t, open, w), g, "work", nil, t)
-        if open or wfold then
-          local child_start = #rows + 1
-          local wi = w - #GROUP_IN[1]
-          for _, it in ipairs(t.work) do
-            if it.kind == "task" then
-              emit(indented(cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)),
-                it.id, "task", it, t, g)
-            elseif it.kind == "tool" then
-              local tlist = (anim.fold.active(S, it.id) or anim.enter.active(S, it.id)) and render_tool(S, it, wi)
-                or cached(table.concat({ "t", it.id, wi, tostring(M.tool_is_open(S, it)),
-                  it.output and #it.output.body or -1, it.ask and not it.output and S.ASK.epoch or "" }, ":"),
-                  function() return render_tool(S, it, wi) end)
-              emit(indented(tlist), it.id, "tool", it, t, g, tree.SOLID)
-            elseif it.kind == "thought" then
-              emit_thought(it, t, g, wi)
-            else
-              emit(indented(cached(table.concat({ "n", it.id, wi, #it.text, S.diagram_epoch }, ":"),
-                function() return md.markdown_rows(it.text, PRE, wi - 2, "HellionNote", S.diagram_source) end)),
-                it.id, "note", it, t, g)
+      for si, seg in ipairs(t.segs) do
+        if seg.kind == "item" then
+          emit_text(seg.item, t)
+        else
+          local g = seg.key
+          local open = S.work_open[g]
+          if open == nil then open = ti == #S.turns and si == #t.segs end
+          local wfold = anim.fold.active(S, g)
+          emit(render_work(seg.items, open, w), g, "work", nil, t)
+          if open or wfold then
+            local child_start = #rows + 1
+            local wi = w - #GROUP_IN[1]
+            for _, it in ipairs(seg.items) do
+              if it.kind == "task" then
+                emit(indented(cached(table.concat({ "k", it.id, wi }, ":"), function() return render_task(it, wi) end)),
+                  it.id, "task", it, t, g)
+              elseif it.kind == "tool" then
+                emit_tool(it, t, g, wi)
+              elseif it.kind == "thought" then
+                emit_thought(it, t, g, wi)
+              end
             end
+            anim.fold.clip_range(S, g, rows, S.marks, S.key_first, child_start)
           end
-          anim.fold.clip_range(S, g, rows, S.marks, S.key_first, child_start)
         end
       end
-      for _, it in ipairs(t.answer) do emit_text(it, t) end
     end
   end
   for _, it in ipairs(pending) do

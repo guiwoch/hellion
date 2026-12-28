@@ -31,7 +31,7 @@ local function open_all()
   for _, it in ipairs(S.items) do if it.kind == "tool" then S.open_tools[it.id] = true end end
   for l = 1, vim.api.nvim_buf_line_count(tb) do
     local m = S.marks[l]
-    if m and m.kind == "work" then S.work_open[m.turn.id] = true end
+    if m and m.kind == "work" then S.work_open[m.key] = true end
   end
   S.redraw()
 end

@@ -171,9 +171,9 @@ function M.start(opts)
     vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true, desc = desc })
   end
   local function here() return S.marks[api.nvim_win_get_cursor(win)[1]] end
-  local function work_is_open(t)
+  local function work_is_open(g)
     for _, m in pairs(S.marks) do
-      if m.turn == t and (m.kind == "tool" or m.kind == "note" or (m.kind == "thought" and m.parent)) then return true end
+      if m.parent == g then return true end
     end
     return false
   end
@@ -213,9 +213,8 @@ function M.start(opts)
     local t = m.turn
     local kind = m.kind == "gap" and "text" or m.kind == "compact" and "tool" or m.kind
     local function set_turn(closed) S.turn_closed[t.id] = closed or nil; return t.id end
-    local function set_work(open)
-      local key = "work:" .. t.id
-      S.work_open[t.id] = open
+    local function set_work(key, open)
+      S.work_open[key] = open
       anim.fold.toggle(S, key, open, { is_group = true, scope = "work" })
       return key
     end
@@ -233,7 +232,9 @@ function M.start(opts)
       S.open_tools[key] = next_open
       anim.fold.toggle(S, key, next_open, { is_thought = true, scope = "thought" })
       focus = key
-    elseif kind == "work" or kind == "note" then focus = set_work(not work_is_open(t))
+    elseif kind == "work" or kind == "note" then
+      local g = kind == "work" and m.key or m.parent
+      focus = g and set_work(g, not work_is_open(g)) or set_turn(not S.turn_closed[t.id])
     else focus = set_turn(not S.turn_closed[t.id]) end
     if S.turn_closed[t.id] then focus = t.id end
     S.following = false
@@ -246,17 +247,24 @@ function M.start(opts)
     if how == "work" or how == "work_open" then
       -- every tool call section, the turns and answers left as they are
       for _, t in ipairs(S.turns) do
-        if #t.work > 1 then S.work_open[t.id] = how == "work_open" end
+        for _, seg in ipairs(t.segs or {}) do
+          if seg.kind == "work" then S.work_open[seg.key] = how == "work_open" end
+        end
       end
       if how == "work" then S.open_tools = {} end
       local k = m and m.kind
-      local inside = (k == "tool" or k == "note" or k == "work" or (k == "thought" and m.parent)) and m.turn and #m.turn.work > 1
-      return S.redraw(inside and { focus = "work:" .. m.turn.id } or { stay = true })
+      local g = k == "work" and m.key
+        or (m and m.parent and m.parent:sub(1, 5) == "work:" and m.parent) or nil
+      return S.redraw(g and { focus = g } or { stay = true })
     elseif how == "turns" then
       for _, t in ipairs(S.turns) do S.turn_closed[t.id] = true end
     elseif how == "open" then
       S.turn_closed = {}
-      for _, t in ipairs(S.turns) do S.work_open[t.id] = true end
+      for _, t in ipairs(S.turns) do
+        for _, seg in ipairs(t.segs or {}) do
+          if seg.kind == "work" then S.work_open[seg.key] = true end
+        end
+      end
     else
       S.turn_closed, S.work_open, S.open_tools = {}, {}, {}
     end
@@ -292,8 +300,7 @@ function M.start(opts)
       text, what = m.item.text, m.kind == "user" and "your message" or "note"
     else
       local parts = {}
-      for _, it in ipairs(m.turn.lead) do if it.kind == "text" then parts[#parts + 1] = it.text end end
-      for _, it in ipairs(m.turn.answer) do if it.kind == "text" then parts[#parts + 1] = it.text end end
+      for _, it in ipairs(m.turn.body) do if it.kind == "text" then parts[#parts + 1] = it.text end end
       text, what = table.concat(parts, "\n\n"), "answer"
     end
     vim.fn.setreg("+", text)
@@ -334,8 +341,7 @@ function M.start(opts)
     local back = tree.down(S, function(key)
       anim.fold.cancel(S, key)
       if key:sub(1, 5) == "work:" then
-        local m = S.marks[S.key_first[key]]
-        if m and m.turn then S.work_open[m.turn.id] = true end
+        S.work_open[key] = true
       else
         S.open_tools[key] = true
       end

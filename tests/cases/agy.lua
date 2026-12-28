@@ -83,6 +83,7 @@ local qs = item.ask.questions
 T.assert(#qs == 1, "q1_other must not be a question of its own: " .. vim.inspect(qs))
 T.assert(qs[1].question == "Which color?", "question text from the title: " .. vim.inspect(qs[1]))
 T.assert(#qs[1].options == 2 and qs[1].options[1].label == "Red", "options: " .. vim.inspect(qs[1].options))
+T.assert(T.find_line(tb, "ask_question") == nil, "companion ask_question tool should be merged into Ask card:\n" .. T.text(tb))
 T.goto_pat(tw, "Red")
 T.keys("<CR>")
 T.wait(4000, function() return T.find_line(tb, "Answer:") ~= nil end, "agy answer")

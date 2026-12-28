@@ -28,7 +28,7 @@ T.assert(work.row.band == "HellionWorkBand", "the tool calls row should be on a 
 T.assert(work.row.band_from == #"▸ ", "the band should start after the arrow: " .. tostring(work.row.band_from))
 T.pass("the tool calls row has a grey band, after its arrow")
 
-S.work_open[work.turn.id] = true
+S.work_open[work.key] = true
 S.redraw()
 local tools = rows("tool")
 T.assert(#tools == 2, "two tool rows expected, got " .. #tools)
@@ -36,7 +36,7 @@ for _, m in ipairs(tools) do
   local pre = m.row.pre or {}
   T.assert(pre[1] and pre[1][1] == "  " and pre[2] and pre[2][1] == "┊ ",
     "a tool in an open group should hang from the guide: " .. vim.inspect(pre))
-  T.assert(m.parent == "work:" .. work.turn.id, "a tool in a group should know its parent: " .. tostring(m.parent))
+  T.assert(m.parent == work.key, "a tool in a group should know its parent: " .. tostring(m.parent))
 end
 local text = rows("text")[1]
 T.assert(text and #(text.row.pre or {}) == 1, "the answer keeps its indent: " .. vim.inspect(text and text.row.pre))
@@ -117,7 +117,7 @@ T.pass("moving out of the selection drops it")
 
 -- a blank row with an indent holds a space, so the cursor lands after the indent
 S.open_tools[first.item.id] = true
-S.work_open[work.turn.id] = true
+S.work_open[work.key] = true
 S.redraw()
 for l = 1, vim.api.nvim_buf_line_count(tb) do
   local m = S.marks[l]
@@ -126,7 +126,7 @@ for l = 1, vim.api.nvim_buf_line_count(tb) do
   end
 end
 T.pass("blank indented rows keep the cursor after the indent")
-S.work_open[work.turn.id] = false
+S.work_open[work.key] = false
 S.open_tools = {}
 S.redraw()
 
@@ -142,5 +142,42 @@ T.keys("zm")
 T.assert(#rows("tool") == 0, "zm should fold every section: " .. #rows("tool"))
 T.assert(T.find_line(tb, "Edited a.txt (turn 1)") and T.find_line(tb, "Edited a.txt (turn 2)"), "answers stay open")
 T.pass("zr / zm open and fold every tool call section, answers left open")
+
+-- a turn with tools -> assistant text -> Approve -> tools -> answer splits into
+-- two separate work groups, keeping assistant text and the Approve card at top
+-- level and usable even when tool usage is collapsed
+vim.api.nvim_set_current_win(cw)
+vim.api.nvim_buf_set_lines(cb, 0, -1, false, { "splitwork" })
+S.send()
+T.wait(5000, function()
+  return T.find_line(tb, "Proposal before approval.") ~= nil
+    and T.find_line(tb, "Approve") ~= nil
+    and T.find_line(tb, "Allow") ~= nil
+end, "approve card")
+vim.api.nvim_set_current_win(tw)
+T.keys("zm")
+T.assert(T.find_line(tb, "Proposal before approval.") ~= nil, "mid-turn text stays visible when work is folded")
+local prop_l = T.find_line(tb, "Proposal before approval.")
+T.assert(S.marks[prop_l].kind == "text" and not S.marks[prop_l].parent,
+  "mid-turn text should be top-level text, not a work note: " .. vim.inspect(S.marks[prop_l]))
+local app_l = T.find_line(tb, "Approve")
+T.assert(app_l ~= nil and not S.marks[app_l].parent, "Approve card must sit outside tool groups")
+T.assert(T.find_line(tb, "Allow") ~= nil, "Approve options stay visible when tool usage is collapsed")
+T.goto_pat(tw, "Allow")
+T.keys("<CR>")
+T.wait(5000, function() return S.effective() == "idle" and T.find_line(tb, "Done after approval.") ~= nil end, "post-approval turn")
+local split_turn = S.turns[#S.turns]
+local split_works = {}
+for _, m in ipairs(rows("work")) do
+  if m.turn == split_turn then split_works[#split_works + 1] = m end
+end
+T.assert(#split_works == 2, "turn should split into 2 work groups, got " .. #split_works)
+T.assert(split_works[1].key ~= split_works[2].key, "work groups should have distinct keys")
+-- toggle only the second work group; the first stays folded
+vim.api.nvim_win_set_cursor(tw, { split_works[2].line, 0 })
+T.keys("<CR>")
+T.wait(1000, function() return T.find_line(tb, "c.txt") ~= nil end, "second work group opened")
+T.assert(T.find_line(tb, "b.txt") == nil, "first work group should remain folded")
+T.pass("assistant text and Approve cards sit outside split work groups and work when collapsed")
 
 T.done()

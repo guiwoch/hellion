@@ -393,6 +393,23 @@ for line in sys.stdin:
                          "content": {"type": "text", "text": "All done with tools."}})
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
+        if "splitwork" in said:
+            edit(sid, "sp-1", "a.txt", "before 1\n", "agy")
+            edit(sid, "sp-2", "b.txt", "before 2\n", "agy")
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "Proposal before approval."}})
+            send({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": {
+                "sessionId": sid, "toolCall": {"title": "Run deploy"},
+                "options": [{"optionId": "allow", "name": "Allow"}, {"optionId": "deny", "name": "Deny"}]}})
+            reply = json.loads(sys.stdin.readline())
+            LOG.write(json.dumps({"perm_reply": reply}) + "\n")
+            LOG.flush()
+            edit(sid, "sp-3", "c.txt", "after 1\n", "agy")
+            edit(sid, "sp-4", "d.txt", "after 2\n", "agy")
+            update(sid, {"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "Done after approval."}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            continue
         edit(sid, "t%d-a" % turn, "a.txt", "agent turn %d\n" % turn, "agy")
         if "compactme" in said:  # a compaction that takes a second, then reports its sizes
             import time
@@ -405,9 +422,11 @@ for line in sys.stdin:
         for word, command in SHELL.items():
             if word in said:
                 shell(sid, "t%d-%s" % (turn, word.split()[1]), command)
-        if "notes" in said:  # a note between two calls: a group with gap rows in it
-            update(sid, {"sessionUpdate": "agent_message_chunk",
-                         "content": {"type": "text", "text": "A note between the calls."}})
+        if "notes" in said:  # an inline task between two calls: a group with gap rows in it
+            update(sid, {"sessionUpdate": "async_task_spawned", "asyncTaskId": "bg-%d" % turn,
+                         "description": "background check"})
+            update(sid, {"sessionUpdate": "async_task_state_update", "asyncTaskId": "bg-%d" % turn,
+                         "state": "completed", "summary": "Background task finished."})
             edit(sid, "t%d-n" % turn, "n.txt", "noted\n", "agy")
         if turn == 1:
             edit(sid, "t1-new", "new.txt", "made by agent\n", "agy")
