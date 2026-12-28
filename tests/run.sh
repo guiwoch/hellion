@@ -52,6 +52,7 @@ for case_file in "${CASES[@]}"; do
     rc=$?
     set -e
 
+    [ -f "$out_file.snap" ] && cp "$out_file.snap" "/tmp/hellion-work-demo.snap"
     if [ -f "$out_file" ]; then
       cat "$out_file"
     fi
