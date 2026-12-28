@@ -1138,7 +1138,7 @@ local function build(S)
               if anim.swap.key(S, slot) and anim.swap.key(S, slot) ~= trailing.id then
                 local list = cached(table.concat({ "a", trailing.id, w, #trailing.text, S.diagram_epoch }, ":"),
                   function() return md.markdown_rows(trailing.text, PRE, w - 2, nil, S.diagram_source) end)
-                out = anim.swap.draw(S, slot, trailing.id, list)
+                out = anim.swap.show(S, slot, trailing.id, list)
                 if anim.swap.active(S, slot) then hold_text = trailing else out = nil end
               end
             else
@@ -1167,7 +1167,7 @@ local function build(S)
                 if entering then anim.work.fade_in(S, steps[i].id, r, false) end
               end
               step_rows[#step_rows + 1] = band_row(row("", {}, { pre = PRE }), w)
-              out = anim.swap.draw(S, slot, key, step_rows)
+              out = anim.swap.show(S, slot, key, step_rows)
             end
             if out and #out > 0 then emit(out, g, "work", nil, t, g) end
           end

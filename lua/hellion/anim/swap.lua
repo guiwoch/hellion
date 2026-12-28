@@ -3,7 +3,7 @@
 -- fade in. The height changes at the midpoint, while the slot is blank, so
 -- nothing visibly jumps. Changes under the same key apply at once.
 --
---   rows = S.anim.swap.draw(S, slot, key, rows)   -- what to draw this frame
+--   rows = S.anim.swap.show(S, slot, key, rows)   -- what to draw this frame
 --   rows = S.anim.swap.held(S, slot)              -- keep showing what it shows
 --
 -- The first sighting of a slot draws at once (a resumed history does not
@@ -46,7 +46,7 @@ local function frame(s)
   return at(s.rows, color.ease.in_out_cubic((t - 0.5) * 2))
 end
 
-function M.draw(S, slot, key, rows)
+function M.show(S, slot, key, rows)
   S.swaps = S.swaps or {}
   local s = S.swaps[slot]
   if not s then
