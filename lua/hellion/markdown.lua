@@ -2,7 +2,7 @@
 local api = vim.api
 local M = {}
 
-M.MAX_WIDTH = 100
+M.MAX_WIDTH = 0 -- 0: no cap, text fills the window
 M.MAX_OUTPUT = 60
 M.D2 = { "d2", "--theme=200", "--pad=24", "--layout=elk", "-" }
 M.DIAGRAMS = { d2 = true, mermaid = true }

@@ -19,13 +19,21 @@ local function fg(name) return vim.api.nvim_get_hl(0, { name = name }).fg end
 T.assert(fg("HellionHeading") == 0x112233, "palette not applied at start: " .. tostring(fg("HellionHeading")))
 T.pass("config: palette applied at start")
 
+-- with no max_width, text fills the window
+local render = require("hellion.render")
+local info = vim.fn.getwininfo(S.win)[1]
+local full = info.width - info.textoff - 3
+T.assert(full > 100, "window too narrow to tell: " .. full)
+T.assert(render.text_width(S) == full, "text should fill the window: " .. render.text_width(S) .. " of " .. full)
+T.pass("config: no width cap by default")
+
 -- an edit applies without a restart (written the way editors save: a new file)
 vim.fn.writefile({ 'return { palette = { yellow = "#445566" },',
   '  highlights = { HellionCode = { fg = "#abcdef" } }, max_width = 77 }' }, path .. ".tmp")
 vim.uv.fs_rename(path .. ".tmp", path)
 T.wait(3000, function() return fg("HellionHeading") == 0x445566 end, "palette reloaded")
 T.assert(fg("HellionCode") == 0xabcdef, "highlights override not applied")
-T.assert(require("hellion.markdown").MAX_WIDTH == 77, "max_width not applied")
+T.assert(require("hellion.markdown").MAX_WIDTH == 77 and render.text_width(S) == 77, "max_width not applied")
 T.pass("config: a change applies in place")
 
 -- a broken config keeps what is in use
