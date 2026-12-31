@@ -27,14 +27,15 @@ if real_bin == "" then real_bin = vim.env.HERDR_BIN_PATH or "" end
 -- Whether Hellion runs in that pane. HERDR_PANE_ID is only inherited: a
 -- program started from a herdr pane (the Herdr app opened from one) hands
 -- it to every terminal it opens, and a Hellion there would speak for a pane
--- running something else. herdr names the pane's shell; Hellion must be
--- under it. No answer (an older herdr, the tests' fake) is taken as yes.
+-- running something else, or one closed since. herdr names the pane's shell;
+-- Hellion must be under it. Without that proof (no such pane, no answer, a
+-- herdr that can't say) it is not in the pane.
 local function in_pane()
   local r = vim.system({ real_bin, "pane", "process-info", "--pane", pane },
-    { text = true, env = { HERDR_SOCKET_PATH = socket } }):wait(1000)
+    { text = true, env = { HERDR_SOCKET_PATH = socket } }):wait(3000)
   local ok, d = pcall(vim.json.decode, r.stdout or "")
   local shell = ok and type(d) == "table" and vim.tbl_get(d, "result", "process_info", "shell_pid") or nil
-  if type(shell) ~= "number" then return true end
+  if type(shell) ~= "number" then return false end
   local parent = {}
   local ps = vim.system({ "ps", "-axo", "pid=,ppid=" }, { text = true }):wait(1000)
   for p, pp in (ps.stdout or ""):gmatch("(%d+)%s+(%d+)") do parent[tonumber(p)] = tonumber(pp) end
