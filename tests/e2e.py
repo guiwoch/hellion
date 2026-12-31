@@ -142,18 +142,16 @@ flow_launcher_resume.args = lambda t: [t.work]
 
 
 def flow_launcher_new(t):
-    """The launcher's n starts a new Claude session in the folder given."""
+    """The launcher starts on New session: <CR> and an agent start one, no
+    folder or area asked, in the folder Hellion was started in."""
     t.wait("Earlier work")
-    t.keys("n")
+    t.keys("Enter")
     t.wait("Claude Code via ACP")
     t.keys("1")
-    t.wait("Folder (claude)")
-    t.keys("Enter")
-    t.wait("Area (optional)")
-    t.keys("Enter")
     t.wait("Opus medium")
     send(t, "hello from the launcher")
-    assert_(any(e["method"] == "session/new" for e in t.acp_log()), "no session/new sent")
+    new = [e for e in t.acp_log() if e["method"] == "session/new"]
+    assert_(new and os.path.realpath(new[0]["params"]["cwd"]) == os.path.realpath(t.work), "not in the work folder: %r" % new)
 
 flow_launcher_new.args = lambda t: [t.work]
 
@@ -164,11 +162,6 @@ def flow_hot_reload_agy(t):
     t.keys("n")
     t.wait("Antigravity via ACP")
     t.keys("2")
-    t.wait("Folder (agy)")
-    t.type("/sub")
-    t.keys("Enter")
-    t.wait("Area (optional)")
-    t.keys("Enter")
     t.wait("Opus medium")
     send(t, "hello on agy")
     t.keys(":HellionReload", "Enter")
@@ -180,7 +173,7 @@ def flow_hot_reload_agy(t):
     assert_(loads[-1]["params"]["cwd"] == os.path.join(t.work, "sub"),
             "hot reload lost cwd: %r" % loads[-1]["params"]["cwd"])
 
-flow_hot_reload_agy.args = lambda t: [t.work]
+flow_hot_reload_agy.args = lambda t: [os.path.join(t.work, "sub")]
 flow_hot_reload_agy.env = lambda t, d: {
     "HELLION_AGY_CMD": "python3 " + d("fake/acp_agent.py"),
     "HELLION_CLAUDE_CMD": "sh -c 'echo called > " + d("fake/claude.called") + "; exit 1'",
@@ -277,10 +270,6 @@ def flow_launcher_account(t):
     t.keys("1")
     t.wait("Account (claude):")
     t.keys("2")
-    t.wait("Folder (claude, work)")
-    t.keys("Enter")
-    t.wait("Area (optional)")
-    t.keys("Enter")
     t.wait("Opus medium")
     assert_(acct_starts(t, 1)[-1] == work_dir, "agent not started on work: %r" % acct_starts(t, 1))
     send(t, "hello on work")

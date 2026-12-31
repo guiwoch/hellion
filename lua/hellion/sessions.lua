@@ -1,6 +1,6 @@
 -- Full-screen Hellion session launcher & resumer (Claude + agy + codex).
--- Grouped by ★ Pinned -> Areas -> Unfiled (with Parked hidden behind H),
--- sessions open elsewhere (an integration says which: herdr's other tabs),
+-- ★ Pinned, then the folder Hellion was started in (Here), then everywhere
+-- else, each by age, with Parked hidden behind H; sessions open elsewhere (an integration says which: herdr's other tabs),
 -- inline choices (no floating popups, no q).
 local api = vim.api
 local md = require("hellion.markdown")
@@ -30,11 +30,17 @@ local function rel_age(mtime)
   return os.date("%b %d", mtime)
 end
 
+local function size_text(n)
+  if not n or n <= 0 then return "" end
+  if n < 1024 * 1024 then return math.max(1, math.floor(n / 1024 + 0.5)) .. " KB" end
+  return ("%.1f MB"):format(n / 1024 / 1024)
+end
+
 local function matches_filter(s, q)
   if not q or q == "" then return true end
   local low = q:lower()
   local hay = table.concat({
-    s.alias or "", s.title or "", s.preview or "", s.area or "", s.provider or "", s.cwd or "", s.id or "",
+    s.alias or "", s.title or "", s.preview or "", s.branch or "", s.provider or "", s.cwd or "", s.id or "",
   }, " "):lower()
   for word in low:gmatch("%S+") do
     if not hay:find(word, 1, true) then return false end
@@ -47,7 +53,9 @@ function M.open(opts)
   md.highlights()
   local root = opts.root or vim.env.HELLION_ROOT or vim.fn.getcwd()
   local py = root .. "/sessions.py"
+  -- absolute, no slash at the end
   local default_cwd = opts.cwd or vim.env.HELLION_CWD or vim.fn.getcwd()
+  default_cwd = vim.fn.fnamemodify(default_cwd, ":p"):gsub("(.)/+$", "%1")
   local current_sid = opts.current_sid
   local on_open = opts.on_open
   local on_close = opts.on_close
@@ -80,7 +88,6 @@ function M.open(opts)
     buf = buf,
     win = win,
     sessions = {},
-    areas = {},
     filter = "",
     show_parked = false,
     show_help = false,
@@ -104,11 +111,31 @@ function M.open(opts)
     return t
   end
 
+  -- Here: the folder and all under it. Of the home folder only the folder
+  -- itself, or it would be everything. The agents record real paths.
+  local here_dirs = { default_cwd, vim.uv.fs_realpath(default_cwd) }
+  local here_deep = default_cwd ~= vim.env.HOME and default_cwd ~= "/"
+  local function under(cwd) -- the path below Here ("": Here itself), or nil
+    for _, d in ipairs(here_dirs) do
+      if cwd == d then return "" end
+      if here_deep and vim.startswith(cwd or "", d .. "/") then return cwd:sub(#d + 2) end
+    end
+  end
+  local function is_here(cwd) return under(cwd) ~= nil end
+  -- a row says its folder where the section doesn't
+  local function folder_text(cwd)
+    local sub = under(cwd)
+    if sub == "" then return "" end
+    return sub and "./" .. sub or short_path(cwd)
+  end
+
   local function draw()
     if not api.nvim_buf_is_valid(buf) then return end
     local cols = api.nvim_win_is_valid(win) and api.nvim_win_get_width(win) or 100
     local w = math.max(40, math.min(108, cols - 4))
     local lines, hls = {}, {}
+    local cur_l = api.nvim_win_is_valid(win) and api.nvim_win_get_cursor(win)[1] or 1
+    local cur_m = ST.lines_map[cur_l]
     ST.lines_map = {}
 
     local function add(text, h, meta)
@@ -156,27 +183,15 @@ function M.open(opts)
       add("")
       add("  loading sessions…", { { 2, 19, "HellionDim" } })
     else
-      local pinned, by_area, area_names, unfiled, parked = {}, {}, {}, {}, {}
+      local pinned, near, far, parked = {}, {}, {}, {}
       for _, s in ipairs(ST.sessions) do
         if matches_filter(s, ST.filter) then
-          if s.parked then
-            parked[#parked + 1] = s
-          elseif s.pinned then
-            pinned[#pinned + 1] = s
-          elseif s.area and s.area ~= "" then
-            if not by_area[s.area] then
-              by_area[s.area] = {}
-              area_names[#area_names + 1] = s.area
-            end
-            by_area[s.area][#by_area[s.area] + 1] = s
-          else
-            unfiled[#unfiled + 1] = s
-          end
+          local list = s.parked and parked or s.pinned and pinned or is_here(s.cwd) and near or far
+          list[#list + 1] = s
         end
       end
-      table.sort(area_names)
 
-      local function draw_session(s, show_area)
+      local function draw_session(s)
         local is_cur = current_sid and s.id == current_sid
         local live = ST.live and ST.live[s.id]
         local is_live = live and not is_cur
@@ -195,43 +210,43 @@ function M.open(opts)
           { #mark, #mark + #icon, icon_hl },
           { i0, #line1, is_cur and "HellionBold" or (s.parked and "HellionDim" or "HellionText") },
         }
-        add(line1, h1, { kind = "session", session = s })
+        add(line1, h1, { kind = "session", session = s, row = 1 })
 
         local meta_parts = { s.provider or "claude" }
-        local age = rel_age(s.mtime)
-        if age ~= "" then meta_parts[#meta_parts + 1] = age end
-        meta_parts[#meta_parts + 1] = short_path(s.cwd)
-        if show_area and s.area and s.area ~= "" then meta_parts[#meta_parts + 1] = "#" .. s.area end
+        local function fact(t) if t and t ~= "" then meta_parts[#meta_parts + 1] = t end end
+        fact(rel_age(s.mtime))
+        fact(size_text(s.size))
+        fact(folder_text(s.cwd))
+        fact(s.branch)
         local facts = table.concat(meta_parts, " · ")
         local live_tag = is_live and (" · live (" .. (live.status or "open") .. ")") or ""
-        local line2 = "    " .. cut(facts .. live_tag, w - 4)
+        -- the last thing you asked, where there is room for it
+        local asked = s.preview and s.preview ~= "" and s.preview ~= s.title and (" · “" .. s.preview .. "”") or ""
+        local line2 = "    " .. cut(facts .. live_tag .. asked, w - 4)
         local h2 = { { 4, #line2, "HellionDim" } }
         if is_live then
-          local ls = line2:find("live (", 1, true)
-          if ls then h2[#h2 + 1] = { ls - 1, #line2, "HellionWarn" } end
+          local ls = 4 + #facts + #" · "
+          h2[#h2 + 1] = { math.min(ls, #line2), math.min(4 + #facts + #live_tag, #line2), "HellionWarn" }
         end
-        add(line2, h2, { kind = "session", session = s })
+        add(line2, h2, { kind = "session", session = s, row = 2 })
         draw_inline_prompt("session:" .. s.provider .. ":" .. s.id)
       end
 
-      local function draw_section(header, list, show_area)
+      local function draw_section(header, list)
         if #list == 0 then return end
         add("")
         local hline = "  " .. header
         add(hline, { { 2, #hline, "HellionHeading" } })
-        for _, s in ipairs(list) do draw_session(s, show_area) end
+        for _, s in ipairs(list) do draw_session(s) end
       end
 
-      draw_section("★ Pinned", pinned, true)
-      for _, area in ipairs(area_names) do
-        draw_section(area, by_area[area], false)
-      end
-      draw_section("Unfiled", unfiled, false)
-      if ST.show_parked or ST.filter ~= "" then
-        draw_section("Parked", parked, true)
-      end
+      local with_parked = ST.show_parked or ST.filter ~= ""
+      draw_section("★ Pinned", pinned)
+      draw_section("Here · " .. short_path(default_cwd), near)
+      draw_section("Everywhere else", far)
+      if with_parked then draw_section("Parked", parked) end
 
-      if #pinned + #area_names + #unfiled + ((ST.show_parked or ST.filter ~= "") and #parked or 0) == 0 then
+      if #pinned + #near + #far + (with_parked and #parked or 0) == 0 then
         add("")
         add("  no matching sessions", { { 2, 22, "HellionDim" } })
       end
@@ -241,14 +256,13 @@ function M.open(opts)
     if ST.show_help then
       for _, k in ipairs({
         { "<CR>", "open / resume session" },
-        { "n", "new session (pick provider, folder, area)" },
+        { "n", "new session in this folder (pick the agent)" },
         { "A", "open on another account" },
         { "s", "star / pin to top" },
-        { "a", "assign or clear area" },
         { "r", "rename session" },
         { "p", "park / unpark session" },
         { "H", "show / hide parked sessions" },
-        { "/", "filter by title, area, provider, folder" },
+        { "/", "filter by title, last message, agent, folder, branch" },
         { "R", "refresh list" },
         { "<Esc>", "clear filter / cancel / back" },
         { "?", "hide keys" },
@@ -260,7 +274,6 @@ function M.open(opts)
       add("  ? keys", { { 2, 8, "HellionDim" } })
     end
 
-    local cur_pos = api.nvim_win_is_valid(win) and api.nvim_win_get_cursor(win) or { 1, 0 }
     vim.bo[buf].modifiable = true
     api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
@@ -277,7 +290,17 @@ function M.open(opts)
       end
     end
     if api.nvim_win_is_valid(win) then
-      local target_l = math.max(1, math.min(cur_pos[1], #lines))
+      -- on what it was on: rows move when a list arrives or changes
+      local target_l = math.max(1, math.min(cur_l, #lines))
+      for l = 1, #lines do
+        local m = ST.lines_map[l]
+        if cur_m and m and m.kind == cur_m.kind and ((m.kind == "session"
+            and m.session.id == cur_m.session.id and m.session.provider == cur_m.session.provider and m.row == cur_m.row)
+            or (m.kind == "choice" and m.sel)) then
+          target_l = l
+          break
+        end
+      end
       pcall(api.nvim_win_set_cursor, win, { target_l, 0 })
     end
   end
@@ -290,6 +313,13 @@ function M.open(opts)
         pcall(api.nvim_win_set_cursor, win, { l, 0 })
         return
       end
+    end
+  end
+
+  local function focus_first(kind)
+    for l = 1, api.nvim_buf_line_count(buf) do
+      local m = ST.lines_map[l]
+      if m and m.kind == kind then return pcall(api.nvim_win_set_cursor, win, { l, 0 }) end
     end
   end
 
@@ -323,17 +353,11 @@ function M.open(opts)
     return opts, sel
   end
 
+  -- in the folder Hellion was started in: `hellion <dir>` for another
   local function launch_new(provider, account)
     ST.prompt = nil
     draw()
-    local cwd = vim.fn.input("Folder (" .. provider .. (account and (", " .. account.name) or "") .. "): ", default_cwd, "dir")
-    if cwd == "" then cwd = default_cwd end
-    cwd = vim.fn.fnamemodify(cwd, ":p"):gsub("/$", "")
-    if cwd == "" then cwd = "/" end
-    local area = vim.fn.input("Area (optional): ", "")
-    if on_open then
-      on_open({ mode = "new", provider = provider, cwd = cwd, area = vim.trim(area), account = account })
-    end
+    if on_open then on_open({ mode = "new", provider = provider, cwd = default_cwd, account = account }) end
   end
 
   -- a provider with more than one account asks which, first
@@ -362,7 +386,7 @@ function M.open(opts)
   local function do_resume(s, account)
     ST.prompt = nil
     if on_open then
-      on_open({ mode = "resume", provider = s.provider, id = s.id, cwd = s.cwd, area = s.area, account = account })
+      on_open({ mode = "resume", provider = s.provider, id = s.id, cwd = s.cwd, account = account })
     end
   end
 
@@ -404,18 +428,8 @@ function M.open(opts)
       local ok, data = pcall(vim.json.decode, res.stdout or "", NULL_IS_NIL)
       if res.code == 0 and ok and type(data) == "table" then
         ST.sessions = data.sessions or {}
-        ST.areas = data.areas or {}
       end
       draw()
-      -- Move cursor to first session row on initial load
-      if api.nvim_win_is_valid(win) and api.nvim_win_get_cursor(win)[1] <= 2 then
-        for l = 1, #ST.lines_map do
-          if ST.lines_map[l] and ST.lines_map[l].kind == "session" then
-            pcall(api.nvim_win_set_cursor, win, { l, 0 })
-            break
-          end
-        end
-      end
     end))
 
     -- Async agy session discovery (skipped if HELLION_NO_AGY=1)
@@ -433,9 +447,10 @@ function M.open(opts)
             if by_key[k] then
               if a.title and a.title ~= "" then by_key[k].title = a.title end
               if a.cwd and a.cwd ~= "" then by_key[k].cwd = a.cwd end
+              by_key[k].size = a.size
               if (a.mtime or 0) > (by_key[k].mtime or 0) then by_key[k].mtime = a.mtime end
             else
-              a.pinned, a.parked, a.area, a.alias = false, false, "", ""
+              a.pinned, a.parked, a.alias = false, false, ""
               ST.sessions[#ST.sessions + 1] = a
             end
           end
@@ -517,20 +532,6 @@ function M.open(opts)
     run_set(s, { "--park", s.parked and "1" or "0" })
   end, "Park / unpark session")
 
-  map("a", function()
-    local m = here()
-    if not (m and m.kind == "session") then return end
-    local s = m.session
-    local hint = #ST.areas > 0 and (" [" .. table.concat(ST.areas, ", ") .. "]") or ""
-    local area = vim.fn.input("Area" .. hint .. " (empty to unfile): ", s.area or "")
-    s.area = vim.trim(area)
-    if s.area ~= "" and not vim.tbl_contains(ST.areas, s.area) then
-      ST.areas[#ST.areas + 1] = s.area
-      table.sort(ST.areas)
-    end
-    run_set(s, { "--area", s.area })
-  end, "Assign area")
-
   map("r", function()
     local m = here()
     if not (m and m.kind == "session") then return end
@@ -545,6 +546,7 @@ function M.open(opts)
     ST.prompt = nil
     ST.filter = vim.trim(vim.fn.input("Filter: ", ST.filter))
     draw()
+    if ST.filter ~= "" then focus_first("session") end
   end, "Filter sessions")
 
   map("H", function() ST.show_parked = not ST.show_parked; draw() end, "Show / hide parked sessions")
@@ -557,6 +559,7 @@ function M.open(opts)
   end, "Cancel / clear filter / back")
 
   refresh()
+  focus_first("new") -- (and it stays there while the lists load)
   return ST
 end
 

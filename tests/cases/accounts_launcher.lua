@@ -34,7 +34,7 @@ local ST = require("hellion.sessions").open({
 })
 T.wait(4000, function() return not ST.loading and #ST.sessions == 1 end, "launcher loaded")
 
--- n -> claude: two accounts, so the account choice comes before the folder
+-- n -> claude: two accounts, so it asks which
 T.keys("n")
 T.wait(2000, function() return T.text(ST.buf):find("Claude Code via ACP", 1, true) ~= nil end, "provider choices")
 T.keys("1")
@@ -43,15 +43,14 @@ local txt = T.text(ST.buf)
 T.assert(txt:find("default", 1, true) and txt:find("current", 1, true), "default not marked current:\n" .. txt)
 T.assert(txt:find("alice@corp.io · Acme Corp", 1, true), "work account not described:\n" .. txt)
 T.assert(ST.prompt.sel == 1, "current account should be selected")
-local orig_input = vim.fn.input
-vim.fn.input = function() return "" end
 T.keys("2")
 T.wait(2000, function() return picked ~= nil end, "new session opened")
-T.assert(picked.mode == "new" and picked.provider == "claude" and picked.account and picked.account.name == "work",
+T.assert(picked.mode == "new" and picked.provider == "claude" and picked.cwd == "/tmp/proj-one"
+  and picked.account and picked.account.name == "work",
   "unexpected new choice: " .. vim.inspect(picked))
 T.pass("launcher: new claude session asks which of its accounts")
 
--- n -> codex: one account, straight to the folder
+-- n -> codex: one account, no question
 picked = nil
 T.keys("n")
 T.wait(2000, function() return T.text(ST.buf):find("Codex via ACP", 1, true) ~= nil end, "provider choices again")
@@ -59,7 +58,6 @@ T.keys("3")
 T.wait(2000, function() return picked ~= nil end, "codex new session opened")
 T.assert(picked.provider == "codex" and picked.account == nil, "codex should not ask: " .. vim.inspect(picked))
 T.pass("launcher: provider with one account is not asked")
-vim.fn.input = orig_input
 
 -- <CR> resumes on the current account, A offers the others
 picked = nil

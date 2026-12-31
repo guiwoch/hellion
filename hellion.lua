@@ -47,7 +47,6 @@ if vim.env.HELLION_LAUNCH == "1" then
       vim.env.HELLION_LAUNCH = nil
       if choice.account then accounts.apply(choice.account) end
       vim.env.HELLION_SESSION_ID = choice.mode == "resume" and (choice.id or "") or ""
-      vim.env.HELLION_PENDING_AREA = choice.area or ""
       vim.env.HELLION_ACP_LABEL = choice.provider
       vim.env.HELLION_CWD = choice.cwd
       require("hellion").start({

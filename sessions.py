@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Hellion session indexer and metadata store (pins, parks, areas, aliases).
+"""Hellion session indexer and metadata store (pins, parks, aliases).
 
 Commands:
   sessions.py list                   JSON index of Claude sessions + state
   sessions.py agy                    JSON list of agy sessions via `agy acp` session/list
-  sessions.py set <provider> <id>    Update pin/park/area/alias/cwd in sessions.json
+  sessions.py set <provider> <id>    Update pin/park/alias/cwd in sessions.json
   sessions.py title <provider> <id>  JSON {alias, title} of one session, for the tab's name
 """
 import argparse
@@ -86,13 +86,14 @@ def scan_claude_file(path: str) -> dict[str, Any] | None:
 
     sid = os.path.splitext(os.path.basename(path))[0]
     cwd = ""
+    branch = ""
     first_prompt = ""
     custom_title = ""
     ai_title = ""
     last_prompt = ""
 
     def inspect_lines(lines: list[str], from_head: bool) -> None:
-        nonlocal cwd, first_prompt, custom_title, ai_title, last_prompt
+        nonlocal cwd, branch, first_prompt, custom_title, ai_title, last_prompt
         for raw in lines:
             raw = raw.strip()
             if not raw or not raw.startswith("{"):
@@ -103,6 +104,8 @@ def scan_claude_file(path: str) -> dict[str, Any] | None:
                 continue
             if not cwd and isinstance(rec.get("cwd"), str) and rec["cwd"]:
                 cwd = rec["cwd"]
+            if isinstance(rec.get("gitBranch"), str) and rec["gitBranch"]:
+                branch = rec["gitBranch"]  # (the last one wins)
             rtype = rec.get("type")
             if rtype == "custom-title" and rec.get("customTitle"):
                 custom_title = str(rec["customTitle"]).strip()
@@ -141,6 +144,9 @@ def scan_claude_file(path: str) -> dict[str, Any] | None:
         "title": title,
         "preview": last_prompt if last_prompt and last_prompt != title else first_prompt,
         "mtime": int(st.st_mtime),
+        "size": st.st_size,
+        # Claude writes HEAD outside a repository, and on a detached one
+        "branch": "" if branch == "HEAD" else branch,
         "path": path,
     }
 
@@ -177,6 +183,15 @@ def parse_iso_mtime(ts: str | None) -> int:
         dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
         return int(dt.timestamp())
     except Exception:
+        return 0
+
+
+def agy_size(sid: str) -> int:
+    """Bytes of an agy conversation: one database each (ACP doesn't say)."""
+    root = os.environ.get("HELLION_AGY_DIR") or os.path.expanduser("~/.gemini/antigravity-cli/conversations")
+    try:
+        return os.stat(os.path.join(root, os.path.basename(sid) + ".db")).st_size
+    except OSError:
         return 0
 
 
@@ -232,6 +247,7 @@ def list_agy_sessions() -> list[dict[str, Any]]:
                 "title": clean_preview(s.get("title") or sid),
                 "preview": "",
                 "mtime": parse_iso_mtime(s.get("updatedAt")),
+                "size": agy_size(str(sid)),
             })
         return out
     except Exception:
@@ -257,7 +273,7 @@ def cmd_list() -> None:
     sessions = list_claude_sessions()
     seen_keys = {key_for(s["provider"], s["id"]) for s in sessions}
 
-    # Include any non-claude sessions that the user pinned/tagged/renamed
+    # Include any non-claude sessions that the user pinned/parked/renamed
     for k, m in meta_map.items():
         if k in seen_keys or ":" not in k:
             continue
@@ -271,20 +287,17 @@ def cmd_list() -> None:
             "title": m.get("title") or m.get("alias") or sid,
             "preview": "",
             "mtime": int(m.get("mtime") or 0),
+            "size": agy_size(sid) if prov == "agy" else 0,
         })
 
-    areas_set: set[str] = set()
     for s in sessions:
         m = meta_map.get(key_for(s["provider"], s["id"])) or {}
         s["pinned"] = bool(m.get("pinned"))
         s["parked"] = bool(m.get("parked"))
-        s["area"] = m.get("area") or ""
         s["alias"] = m.get("alias") or ""
-        if s["area"]:
-            areas_set.add(s["area"])
 
     sessions.sort(key=lambda x: x.get("mtime") or 0, reverse=True)
-    json.dump({"sessions": sessions, "areas": sorted(areas_set)}, sys.stdout, ensure_ascii=False)
+    json.dump({"sessions": sessions}, sys.stdout, ensure_ascii=False)
 
 
 def cmd_set(args: argparse.Namespace) -> None:
@@ -299,12 +312,6 @@ def cmd_set(args: argparse.Namespace) -> None:
         entry["parked"] = args.park == "1"
         if entry["parked"]:
             entry["pinned"] = False
-    if args.area is not None:
-        area = args.area.strip()
-        if area:
-            entry["area"] = area
-        else:
-            entry.pop("area", None)
     if args.alias is not None:
         alias = args.alias.strip()
         if alias:
@@ -319,7 +326,7 @@ def cmd_set(args: argparse.Namespace) -> None:
         entry["mtime"] = int(args.mtime)
 
     # Prune completely empty metadata entries
-    if not any(entry.get(f) for f in ("pinned", "parked", "area", "alias")):
+    if not any(entry.get(f) for f in ("pinned", "parked", "alias")):
         state["sessions"].pop(k, None)
     else:
         state["sessions"][k] = entry
@@ -391,7 +398,6 @@ def main() -> None:
     sp.add_argument("id")
     sp.add_argument("--pin", choices=["0", "1"])
     sp.add_argument("--park", choices=["0", "1"])
-    sp.add_argument("--area")
     sp.add_argument("--alias")
     sp.add_argument("--cwd")
     sp.add_argument("--title")
