@@ -1545,6 +1545,13 @@ function M.attach(S)
     S.set_status({ cwd = cwd, model = { display_name = model or S.acp_label },
       effort = { level = effort or (acp.config.mode and acp.config.mode.currentValue) or acp.modes.currentModeId },
       fast_mode = fast or false })
+    -- the header names the model too, once the agent has said which (one that
+    -- never does is on its default: the session is up, not still connecting)
+    local was, name = S.model_label or {}, model or (acp.session_id and "default model") or nil
+    if name and (was.name ~= name or was.effort ~= effort) then
+      S.model_label = { name = name, effort = effort }
+      S.redraw()
+    end
     -- agy's limits are per group of models: the plan follows the model
     if acp.agy_groups and acp.agy_pools then acp.apply_quota(acp.agy_pools(acp.agy_groups)) end
   end
@@ -2399,7 +2406,7 @@ function M.attach(S)
       _meta = { jetbrains = { air = { version = 1, capabilities = { "sessionRewind", "asyncTasks",
         "nativeSubagentSessions", "backgroundSubagents", "loadReplayEnd" } } } },
     },
-    clientInfo = { name = "hellion", version = "0.2.0" },
+    clientInfo = { name = "hellion", version = require("hellion.version") },
   }, function(err, res)
     if err then return vim.notify("ACP initialize failed: " .. tostring(err.message), vim.log.levels.ERROR) end
     acp.capabilities = res and (res.agentCapabilities or res.capabilities)
