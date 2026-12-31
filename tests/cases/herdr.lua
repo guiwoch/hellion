@@ -66,7 +66,10 @@ local before = log()
 T.assert(shim({ "pane", "report-agent", "w1:p1", "--source", "herdr:claude", "--agent", "claude", "--state", "working" }).code == 0,
   "a refused report should still succeed quietly")
 T.assert(shim({ "pane", "report-metadata", "--current", "--source", "x", "--title", "t" }).code == 0, "--current")
-T.assert(log() == before, "an agent's report for Hellion's pane reached herdr")
+-- (only those two: Hellion's own calls from its start may still be landing)
+local dropped = log():sub(#before + 1)
+T.assert(not dropped:find("herdr:claude", 1, true) and not dropped:find("--current", 1, true),
+  "an agent's report for Hellion's pane reached herdr:\n" .. dropped)
 shim({ "agent", "list" })
 shim({ "pane", "report-agent", "w1:p9", "--source", "x", "--agent", "x", "--state", "idle" })
 local after = log():sub(#before + 1)
