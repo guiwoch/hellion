@@ -137,6 +137,17 @@ T.done({
     T.eq(got, { "detail t1/w2", "work t1/w", "work t1/w", "close t1/a" })
     T.eq(#got, 4)
   end },
+  { "the window's own numbers stay, and rows fit beside them", function()
+    fresh()
+    vim.wo.number, vim.wo.relativenumber, vim.wo.cursorline = true, true, true
+    local d = E.new() d.manual, d.now = true, clock
+    local v = d:view({}) d:apply(session(12, true)) all(d) frame(d)
+    T.eq({ vim.wo.number, vim.wo.relativenumber, vim.wo.cursorline }, { true, true, true })
+    T.eq(v.flow.width, 100 - fn.getwininfo(v.win)[1].textoff)
+    assert(v.flow.width < 100)
+    all(d) same(v)
+    vim.wo.number, vim.wo.relativenumber, vim.wo.cursorline = false, false, false
+  end },
   { "nothing can write in it, and nothing global is changed", function()
     local before = { vim.go.scrolloff, vim.go.wrap, vim.go.list }
     local _, v = doc({}, session(1))

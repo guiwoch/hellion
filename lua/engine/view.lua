@@ -4,8 +4,8 @@ local api = vim.api
 local V = {}
 V.__index = V
 
-local LOOK = { wrap = false, number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", foldenable = false,
-  list = false, scrolloff = 0, sidescrolloff = 0, cursorline = false, spell = false, statuscolumn = "", winbar = "", colorcolumn = "" }
+-- only what the rows depend on. Numbers, signs, the cursor's line …: whoever opens the window decides
+local LOOK = { wrap = false, foldenable = false, list = false, scrolloff = 0, sidescrolloff = 0 }
 
 local function width(win) return api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff end
 
