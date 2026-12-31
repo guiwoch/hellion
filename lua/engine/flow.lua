@@ -43,6 +43,9 @@ function F:row(n)
   return at
 end
 
+-- its first own row
+function F:first(n) return self:row(n) + self.lay[n].above end
+
 local function each(self, n, base, a, b, fn)
   local L = self.lay[n]
   if n.parent then

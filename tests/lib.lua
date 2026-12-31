@@ -19,17 +19,17 @@ function T.diff(r, n) local t = {} for i = 1, n do t[i] = ({ "+", "-", " " })[r(
 function T.turn(out, i, r, open)
   local id = "t" .. i
   local function add(x) out[#out + 1] = x end
-  add({ set = id, kind = "quote", text = T.words(r, 5 + r(30)), gap = 1 })
-  add({ set = id .. "/w", under = id, kind = "line", text = "worked", right = "12s", open = open, gap = 1, keys = { ["<CR>"] = "work" } })
+  add({ set = id, kind = "quote", band = { "▍ ", "EngineBand" }, text = T.words(r, 5 + r(30)), gap = 1 })
+  add({ set = id .. "/w", under = id, kind = "line", guide = { "│", "EngineGuide" }, text = "worked", right = "12s", open = open, gap = 1, keys = { ["<CR>"] = "work" } })
   for k = 1, 4 do
-    add({ set = id .. "/w" .. k, under = id .. "/w", kind = "line", text = "edit " .. T.words(r, 8), open = open, keys = { d = "detail" } })
-    add({ set = id .. "/w" .. k .. "d", under = id .. "/w" .. k, kind = "diff", text = T.diff(r, 5 + r(25)) })
+    add({ set = id .. "/w" .. k, under = id .. "/w", indent = 2, kind = "line", guide = { "│", "EngineGuide" }, text = "edit " .. T.words(r, 8), open = open, keys = { d = "detail" } })
+    add({ set = id .. "/w" .. k .. "d", under = id .. "/w" .. k, indent = 2, kind = "diff", text = T.diff(r, 5 + r(25)) })
   end
   add({ set = id .. "/a", kind = "markdown", text = T.answer(r), gap = 1 })
 end
 -- a random change to what is there; returns the changes
 function T.change(r, content, state)
-  local c, what = {}, r(14)
+  local c, what = {}, r(15)
   local function pick(f)
     local t = {}
     for id, n in pairs(content.nodes) do if f(n) then t[#t + 1] = id end end
@@ -49,6 +49,7 @@ function T.change(r, content, state)
   elseif what == 10 then local id = pick(line) if id then c[1] = { set = id, text = T.words(r, r(20)), gap = r(3) - 1 } end
   elseif what == 11 then local id = pick(function(n) return n.depth == 0 end) if id then c[1] = { remove = id } end
   elseif what == 12 then local id = pick(function() return true end) if id then c[1] = { set = id, hidden = not content.nodes[id].hidden } end
+  elseif what == 15 then local id = pick(line) if id then c[1] = { set = id, indent = r(5) - 1 } end
   elseif what == 13 then local id = pick(function(n) return n.kind == "markdown" end) if id then c = { { set = id, text = T.answer(r) }, { append = id, text = "and more" } } end
   else
     local id = pick(function(n) return n.depth == 0 end)

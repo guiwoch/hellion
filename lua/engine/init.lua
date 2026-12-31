@@ -4,43 +4,19 @@
 --   doc:apply({ { set = "a", kind = "markdown", text = "Hello" } })
 --   local view = doc:view({ win = 0, follow = true, on = function(e) … end, keys = { ["<CR>"] = "open" } })
 --   doc:apply({ { append = "a", text = ", world" } })
-local content, motion, report = require("engine.content"), require("engine.motion"), require("engine.report")
-local E = { TICK = 16, BUDGET = 4 }
+local content, motion, scheduler, report = require("engine.content"), require("engine.motion"), require("engine.scheduler"), require("engine.report")
+local view, theme = require("engine.view"), require("engine.theme")
+local E = { BUDGET = 4, blocks = require("engine.blocks"), motion = motion } -- (BUDGET: ms of layout in a frame)
 local D = {}
 D.__index = D
-E.blocks, E.motion = require("engine.blocks"), motion
-
 local all = setmetatable({}, { __mode = "k" }) -- docs with views
-local due, timer, last = {}, nil, 0
 local group = vim.api.nvim_create_augroup("engine", {})
-local function ms() return vim.uv.hrtime() / 1e6 end
-
-local run
-local function ask(after)
-  if timer then return end
-  timer = vim.defer_fn(function() timer = nil run() end, after)
-end
--- one scheduler for all docs: the first change at once, then a frame per tick at most
-function run()
-  last = ms()
-  local docs, quiet, moving = due, false, false
-  due = {}
-  for doc in pairs(docs) do
-    local ok, q, m = xpcall(doc.frame, debug.traceback, doc, last)
-    if not ok then vim.schedule(function() error(q, 0) end)
-    elseif q or m then due[doc] = true quiet, moving = quiet or q, moving or m end
-  end
-  if next(due) then ask((quiet and not moving) and 4 or math.max(1, E.TICK - (ms() - last))) end
-end
 
 function E.new()
-  return setmetatable({ content = content.new(), views = {}, queue = {}, now = ms() }, D)
+  return setmetatable({ content = content.new(), views = {}, queue = {}, now = scheduler.now() }, D)
 end
 
-function D:wake()
-  due[self] = true
-  if not self.manual then ask(math.max(0, math.ceil(E.TICK - (ms() - last)))) end
-end
+function D:wake() if not self.manual then scheduler.wake(self) end end
 
 function D:apply(changes)
   for _, c in ipairs(changes) do self.queue[#self.queue + 1] = c end
@@ -48,24 +24,24 @@ function D:apply(changes)
 end
 
 function D:view(opts)
-  require("engine.theme").setup()
-  local v = require("engine.view").new(self, opts or {})
+  theme.setup()
+  local v = view.new(self.content, opts or {})
+  for _, n in pairs(self.content.nodes) do v.input:learn(n.data.keys) end
   self.views[#self.views + 1] = v
   all[self] = true
-  local function keys(n)
-    for lhs in pairs(n.data.keys or {}) do v:map(lhs) end
-    for _, k in ipairs(n.kids) do keys(k) end
-  end
-  keys(self.content.root)
   self:wake()
   return v
 end
+
+-- the view looks there with the next frame; see view.lua
+function D:reveal(v, id, at) v:aim(id, at) self:wake() end
+function D:to_end(v) v:aim(nil, "end") self:wake() end
 
 function D:text(id) local n = self.content.nodes[id] return n and content.text(n) end
 
 -- One frame. now: ms. Returns: is quiet work left, is anything moving.
 function D:frame(now)
-  local t = ms()
+  local t = scheduler.now()
   for i = #self.views, 1, -1 do
     if not self.views[i]:alive() then table.remove(self.views, i):close() end
   end
@@ -76,7 +52,7 @@ function D:frame(now)
   for _, v in ipairs(self.views) do v:hold() end
   local refused = c:apply(q)
   for _, x in ipairs(q) do
-    if x.keys then for _, v in ipairs(self.views) do for lhs in pairs(x.keys) do v:map(lhs) end end end
+    if x.keys then for _, v in ipairs(self.views) do v.input:learn(x.keys) end end
   end
   c:release(function(n, text)
     local pace = motion.paces[n.data.pace]
@@ -89,7 +65,7 @@ function D:frame(now)
     for _, s in ipairs(f.splices) do rows = rows + #s[3] end
     quiet, moving = quiet or more, moving or moves
   end
-  report("engine", "frame", { changes = #q, rows = rows, ms = math.floor((ms() - t) * 100) / 100, quiet = quiet, moving = moving })
+  report("engine", "frame", { changes = #q, rows = rows, ms = math.floor((scheduler.now() - t) * 100) / 100, quiet = quiet, moving = moving })
   for _, r in ipairs(refused) do
     report("engine", "refused", { change = r.change, why = r.why })
     self.refused = self.refused or {}
@@ -100,16 +76,16 @@ end
 
 vim.api.nvim_create_autocmd("WinResized", { group = group, callback = function()
   for _, win in ipairs(vim.v.event.windows or {}) do
-    local v = E.at(win)
-    if v then v.doc:wake() end
+    local _, doc = E.at(win)
+    if doc then doc:wake() end
   end
 end })
-vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = function() require("engine.theme").setup() end })
+vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = theme.setup })
 
--- the view in a window
+-- the view in a window, and its doc
 function E.at(win)
   if win == 0 or not win then win = vim.api.nvim_get_current_win() end
-  for doc in pairs(all) do for _, v in ipairs(doc.views) do if v.win == win then return v end end end
+  for doc in pairs(all) do for _, v in ipairs(doc.views) do if v.win == win then return v, doc end end end
 end
 
 return E

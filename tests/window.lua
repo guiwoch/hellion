@@ -27,7 +27,7 @@ local function colour(y, x) return fn.synIDattr(fn.screenattr(y, x), "fg#") , fn
 local function top(v) return fn.getwininfo(v.win)[1].topline end
 local function session(n, open) local c, r = {}, T.rng(9) for i = 1, n do T.turn(c, i, r, open) end return c end
 local function same(v) -- the buffer is what a flow from nothing says
-  local g = require("engine.flow").new(v.doc.content, v.flow.width)
+  local g = require("engine.flow").new(v.content, v.flow.width)
   while not g:work(1e12) do end
   local want = {}
   for _, s in ipairs((g:take())) do for i, l in ipairs(s[3]) do table.insert(want, s[1] + i, l) end end
@@ -38,7 +38,7 @@ end
 
 T.done({
   { "what goes in is on screen", function()
-    local d, v = doc({}, { { set = "a", kind = "line", text = "Hello", right = "now" }, { set = "b", under = "a", kind = "markdown", text = "some **bold** text" } })
+    local d, v = doc({}, { { set = "a", kind = "line", text = "Hello", right = "now", guide = { "│", "EngineGuide" } }, { set = "b", under = "a", indent = 2, kind = "markdown", text = "some **bold** text" } })
     frame(d)
     local s = screen(v)
     T.eq({ s[1], s[2] }, { "Hello" .. (" "):rep(92) .. "now", "│ some bold text" })
@@ -69,7 +69,7 @@ T.done({
     local before = screen(v)
     d:apply({ { append = "t8/a", text = ("\n\nmore words"):rep(10) } }) all(d)
     T.eq(screen(v), before)
-    v:to_end() all(d)
+    d:to_end(v) all(d)
     T.eq(top(v) + 29, v.flow:total())
   end },
   { "what one reads stays still while things above open, grow and go", function()
@@ -93,7 +93,7 @@ T.done({
   end },
   { "reveal, also of what isn't laid out yet", function()
     local d, v = doc({ follow = true })
-    d:apply(session(60, true)) v:reveal("t30/a", "centre") all(d)
+    d:apply(session(60, true)) d:reveal(v, "t30/a", "centre") all(d)
     T.eq(v:node().id, "t30/a") T.eq(fn.line(".") - top(v), 15)
     same(v)
   end },
@@ -111,7 +111,7 @@ T.done({
   end },
   { "another width: right at once where one looks, the reader's place kept", function()
     local d, v = doc({}, session(30, true)) all(d)
-    v:reveal("t20/a") all(d)
+    d:reveal(v, "t20/a") all(d)
     vim.cmd("vsplit | wincmd p") api.nvim_win_set_width(v.win, 50) frame(d)
     T.eq(v.flow:at(top(v) - 1).id, "t20/a")
     v.flow:each(top(v) - 1, top(v) + 29, function(n) T.eq(v.flow:laid(n).w, 50) end)
@@ -163,7 +163,7 @@ T.done({
         if v.flow:total() > 0 and r(3) == 1 then
           api.nvim_win_set_cursor(v.win, { r(v.flow:total()), 0 }) vim.cmd("normal! " .. ({ "zt", "zz", "zb" })[r(3)]) vim.cmd.redraw()
         end
-        local follow = v.opts.follow and fn.line(".") >= v.flow:total()
+        local follow = v.follow and fn.line(".") >= v.flow:total()
         local n, i = v.flow:at(top(v) - 1)
         local ch, what = T.change(r, d.content, state)
         d:apply(ch) frame(d)

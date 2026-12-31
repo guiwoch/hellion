@@ -68,7 +68,7 @@ local function para(L, s, first, rest, hl)
   local spans
   s, spans = inline(s)
   if hl then spans = { 0, #s, hl } end
-  local r = W.wrap(s, L.width - #L.indent - #rest)
+  local r = W.wrap(s, L.width - W.width(L.indent) - W.width(rest))
   local k = 1
   for i = 1, #r, 2 do
     local n = L.n + 1

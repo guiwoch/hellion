@@ -5,7 +5,7 @@ C.__index = C
 
 -- listeners get: added(n) removing(n) grew(n, text) changed(n) folded(n)
 function C.new()
-  local root = { id = "", kids = {}, open = true, depth = -1, data = {} }
+  local root = { id = "", kids = {}, open = true, depth = -1, indent = 0, data = {} }
   return setmetatable({ root = root, nodes = {}, listeners = {}, waiting = {} }, C)
 end
 
@@ -47,6 +47,26 @@ local function let_out(self, n, s)
   table.insert(n.grown, s)
 end
 
+-- how far in a node's rows begin: its own `indent` on top of what it is under
+local function indent(self, n)
+  local was = n.indent
+  n.indent = n.parent.indent + (n.data.indent or 0)
+  if was and was ~= n.indent then tell(self, "changed", n) end
+  if was ~= n.indent then for _, k in ipairs(n.kids) do indent(self, k) end end
+end
+
+-- the lines drawn beside a node by what it is under: { column, text, highlight, … }
+function C.guides(n)
+  local out
+  local p = n.parent
+  while p and p.parent do
+    local g = p.data.guide
+    if g then out = out or {} vim.list_extend(out, { p.indent, g[1], g[2] }) end
+    p = p.parent
+  end
+  return out
+end
+
 local OWN = { set = true, append = true, remove = true, under = true, before = true }
 
 local function place(self, n, c)
@@ -67,6 +87,7 @@ local function set(self, c)
     local err = place(self, n, c)
     if err then return err end
     self.nodes[n.id] = n
+    indent(self, n)
     tell(self, "added", n)
     return
   end
@@ -81,7 +102,10 @@ local function set(self, c)
       elseif k == "kind" then n.kind = x end
     end
   end
-  if redo then tell(self, "changed", n) end
+  if redo then
+    tell(self, "changed", n)
+    indent(self, n)
+  end
   if c.hidden ~= nil and c.hidden ~= n.hidden then
     if c.hidden then tell(self, "removing", n) end
     n.hidden = c.hidden

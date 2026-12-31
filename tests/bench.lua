@@ -38,7 +38,7 @@ io.stdout:write(("%s   memory for it: %.1f MB, limit 8\n"):format(more > 8 and "
 local o, x = {}, {}
 for i = 10, 160, 5 do
   local id = "t" .. i .. "/w"
-  v:reveal(id, "centre") rest()
+  d:reveal(v, id, "centre") rest()
   x[#x + 1] = time({ { set = id, open = false } })
   o[#o + 1] = time({ { set = id, open = true } }) rest()
 end
@@ -51,7 +51,7 @@ rest()
 vim.cmd("vsplit | wincmd p")
 local z, q = {}, {}
 for i, w in ipairs({ 100, 60, 120, 80, 40, 90 }) do
-  v:reveal("t" .. i * 20, "top") rest()
+  d:reveal(v, "t" .. i * 20, "top") rest()
   api.nvim_win_set_width(v.win, w)
   z[#z + 1] = time()
   vim.list_extend(q, rest())

@@ -77,7 +77,7 @@ T.done({
     assert(m[4]:find("can't show later"), m[4]) T.eq({ m[5], #m }, { "after", 5 })
   end },
   { "line: right side, cut with …, leaves when tight", function()
-    local function l(w, text) return blocks.layout({ kind = "line", depth = 0, data = { right = "12s" } }, text, w).text[1] end
+    local function l(w, text) return blocks.layout({ kind = "line", indent = 0, data = { right = "12s" } }, text, w).text[1] end
     T.eq(l(30, "hello"), "hello" .. (" "):rep(22) .. "12s")
     T.eq(l(20, "日本語日本語日本語"), "日本語日本語日…  12s")
     T.eq(l(8, "hello world"), "hello w…")

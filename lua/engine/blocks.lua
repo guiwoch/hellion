@@ -35,13 +35,13 @@ B.kinds.line = function(data, text, width, indent)
   return { row }, { spans }
 end
 
--- markdown with a band at its left
+-- markdown with something at the left of every row: band = { text, highlight }
 B.kinds.quote = function(data, text, width, indent)
-  local md = B.kinds.markdown
-  local L = md.new(width - 2, indent .. "▍ ")
+  local md, band = B.kinds.markdown, data.band or { "" }
+  local L = md.new(width, indent .. band[1])
   md.feed(L, text .. "\n")
-  for i = 1, L.n do
-    L.spans[i] = vim.list_extend({ #indent, #indent + 3, data.hl or "EngineBand" }, L.spans[i] or {})
+  if band[2] then
+    for i = 1, L.n do L.spans[i] = vim.list_extend({ #indent, #indent + #band[1], band[2] }, L.spans[i] or {}) end
   end
   return L.text, L.spans
 end
@@ -64,7 +64,7 @@ B.kinds.diff = rows(function(l) local c = l:sub(1, 1) return c == "+" and "Engin
 
 -- lays out one node. A kind that fails says so in its own place, and nowhere else.
 function B.layout(n, text, width)
-  local kind, indent = B.kinds[n.kind], ("  "):rep(n.depth)
+  local kind, indent = B.kinds[n.kind], (" "):rep(n.indent)
   local function run()
     if not kind then error("no such kind", 0) end
     if type(kind) == "table" then

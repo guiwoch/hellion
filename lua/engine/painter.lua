@@ -1,34 +1,42 @@
--- Makes nvim match a frame. The only place that writes to a buffer.
+-- Makes nvim match a frame. The only place that writes to a buffer or moves a window.
+-- Knows rows, not nodes: what a row looks like it asks as plain data, for the rows nvim draws.
 local api = vim.api
 local P = {}
+P.__index = P
 local ns = api.nvim_create_namespace("engine")
-local by_win = {} -- window -> view
+local by_win = {}
 
-function P.watch(view) by_win[view.win] = view end
-function P.forget(view) if by_win[view.win] == view then by_win[view.win] = nil end end
+-- look(first, last) -> { [row] = { spans, tints, guides } }
+--   spans, tints: { from, to, highlight, … } in bytes, to = -1: the row's end
+--   guides: { column, text, highlight, … }
+function P.new(win, look)
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].undolevels, vim.bo[buf].modifiable, vim.bo[buf].bufhidden = -1, false, "wipe"
+  api.nvim_win_set_buf(win, buf)
+  local self = setmetatable({ win = win, buf = buf, look = look, rows = 0 }, P)
+  by_win[win] = self
+  return self
+end
+function P:close() if by_win[self.win] == self then by_win[self.win] = nil end end
 
--- frame: { splices, recolour = { { first, last } }, top, line, col }
-function P.paint(view, frame)
-  local buf, win = view.buf, view.win
+-- frame: { splices = { { first, last, lines } }, recolour = { { first, last } }, top, line, col }
+function P:paint(frame)
+  local buf, win = self.buf, self.win
   if #frame.splices > 0 then
     vim.bo[buf].modifiable = true
     for _, s in ipairs(frame.splices) do
-      -- (nvim never has less than one row; an empty view's belongs to nobody)
-      local a, b = s[1], s[2]
-      if view.empty then b = 1 end
-      view.rows = view.rows + #s[3] - (s[2] - a)
-      api.nvim_buf_set_lines(buf, a, b, false, s[3])
-      view.empty = view.rows == 0
+      -- (nvim never has less than one row; an empty window's belongs to nobody)
+      api.nvim_buf_set_lines(buf, s[1], self.rows == 0 and 1 or s[2], false, s[3])
+      self.rows = self.rows + #s[3] - (s[2] - s[1])
     end
     vim.bo[buf].modifiable = false
   end
   local info = vim.fn.getwininfo(win)[1]
-  if frame.top and (info.topline ~= frame.top or api.nvim_win_get_cursor(win)[1] ~= frame.line) then
+  if info.topline ~= frame.top or api.nvim_win_get_cursor(win)[1] ~= frame.line then
     api.nvim_win_call(win, function() vim.fn.winrestview({ topline = frame.top, lnum = frame.line, col = frame.col, leftcol = info.leftcol }) end)
   end
-  local top = (frame.top or info.topline) - 1
   for _, r in ipairs(frame.recolour) do
-    local a, b = math.max(r[1], top), math.min(r[2], top + info.height, math.max(1, view.rows))
+    local a, b = math.max(r[1], frame.top - 1), math.min(r[2], frame.top - 1 + info.height, math.max(1, self.rows))
     -- (experimental in nvim; used here only)
     if a < b then api.nvim__redraw({ win = win, range = { a, b }, valid = true, flush = false }) end
   end
@@ -41,49 +49,33 @@ local function id(name)
   return x
 end
 
--- colours are given for the rows nvim draws, while it draws them
+local function colour(buf, r, spans, priority)
+  for k = 1, #spans, 3 do
+    local to = spans[k + 1]
+    api.nvim_buf_set_extmark(buf, ns, r, spans[k], { end_row = to < 0 and r + 1 or r, end_col = math.max(0, to), hl_group = id(spans[k + 2]),
+      ephemeral = true, strict = false, priority = priority + k })
+  end
+end
+
 api.nvim_set_decoration_provider(ns, {
   on_win = function(_, win, buf, top, bot)
-    local v = by_win[win]
-    if not v or v.buf ~= buf then return false end
-    v.drawn = {}
-    v.flow:each(top, bot + 1, function(n, i, r) v.drawn[r] = { n, i } end)
+    local p = by_win[win]
+    if not p or p.buf ~= buf then return false end
+    p.drawn = p.look(top, bot + 1)
   end,
   on_range = function(_, win, buf, first, _, last)
-    local v = by_win[win]
-    local mark = api.nvim_buf_set_extmark
+    local drawn = by_win[win].drawn
     for r = first, last do
-      local x = v.drawn[r]
+      local x = drawn[r]
       if x then
-        local n, i = x[1], x[2]
-        local s = v.flow:laid(n).spans[i]
-        if s then
-          for k = 1, #s, 3 do
-            mark(buf, ns, r, s[k], { end_col = s[k + 1], hl_group = id(s[k + 2]), ephemeral = true, strict = false, priority = 100 + k })
-          end
-        end
-        for d = 1, n.depth do
-          mark(buf, ns, r, 0, { virt_text = { { "│", "EngineGuide" } }, virt_text_win_col = (d - 1) * 2, virt_text_pos = "overlay", ephemeral = true })
-        end
-        local t = v.tints[n]
-        if t then
-          -- newest last; each colours from its start to where the next begins
-          local to_row, to_col = math.huge, 0
-          for k = #t, 1, -1 do
-            local f = t[k]
-            if i < to_row or (i == to_row and to_col > 0) then
-              if i >= f.row then
-                local from = i == f.row and f.col or 0
-                local to = i == to_row and to_col or nil
-                mark(buf, ns, r, from, { end_row = not to and r + 1 or r, end_col = to or 0, hl_group = id(f.tint.at(f.p or 0)), ephemeral = true, strict = false, priority = 4000 })
-              end
-            end
-            to_row, to_col = f.row, f.col
-          end
+        if x.spans then colour(buf, r, x.spans, 100) end
+        if x.tints then colour(buf, r, x.tints, 4000) end
+        for k = 1, #(x.guides or {}), 3 do
+          api.nvim_buf_set_extmark(buf, ns, r, 0, { virt_text = { { x.guides[k + 1], x.guides[k + 2] } }, virt_text_win_col = x.guides[k],
+            virt_text_pos = "overlay", ephemeral = true })
         end
       end
     end
   end,
 })
-
 return P

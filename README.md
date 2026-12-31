@@ -17,7 +17,7 @@ It knows nothing about what it shows. Working name.
       on = function(e) … end,              -- { action, node, data, key }: it tells, you act
     })
     doc:apply({
-      { set = "q1", kind = "quote", text = "Why?" },
+      { set = "q1", kind = "quote", band = { "▍ ", "Special" }, text = "Why?" },
       { set = "w1", kind = "line", text = "worked", right = "12s", open = false, keys = { ["<CR>"] = "work" } },
       { set = "d1", under = "w1", kind = "diff", text = "+ one\n- two" },
       { set = "a1", kind = "markdown", text = "", pace = "words", gap = 1 },
@@ -33,9 +33,10 @@ Changes are plain data:
 | `remove = id` | with all under it |
 
 Fields every node knows: `text`, `open`, `hidden`, `gap` (empty rows above), `keys`,
-`pace` (words, letters: let text out evenly), `motion` (`false`: new text doesn't fade in).
+`indent` (cells further in than what it is under), `guide` (`{ text, highlight }`: a line beside
+all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: new text doesn't fade in).
 
-`view:reveal(id, "top"|"centre"|"bottom")`, `view:to_end()`, `doc:text(id)`,
+`doc:reveal(view, id, "top"|"centre"|"bottom")`, `doc:to_end(view)`, `doc:text(id)`,
 `require("engine").at(win)`.
 
 ## Extend
@@ -47,8 +48,20 @@ Fields every node knows: `text`, `open`, `hidden`, `gap` (empty rows above), `ke
 ## Inside
 
     content -> flow -> view -> painter -> nvim
-    the tree   rows    where   the only one
-                       it looks that writes
 
-Only `view` and `painter` know windows. `tests/run.sh` runs everything in about two seconds;
-`tests/bench.lua` checks the speed limits. Needs nvim 0.12.
+| | |
+|---|---|
+| content | the tree; the only place content lives |
+| blocks, markdown, wrap | a node and a width -> rows |
+| flow | all rows at one width; which row is whose |
+| motion, tinting | what time does to rows |
+| view | where a window looks, what stays still |
+| painter | the only one that writes; knows rows, not nodes |
+| input | keys -> actions |
+| scheduler | when a frame happens |
+
+Who may use whom, and who may touch windows, is written in `tests/structure.lua`, which fails
+when it isn't so. How things look (indents, guides, colours) comes from outside, never from here.
+
+`tests/run.sh` runs everything in about two seconds; `tests/bench.lua` checks the speed limits.
+Needs nvim 0.12.
