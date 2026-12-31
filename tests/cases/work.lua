@@ -121,7 +121,7 @@ S.work_open[work.key] = true
 S.redraw()
 for l = 1, vim.api.nvim_buf_line_count(tb) do
   local m = S.marks[l]
-  if m and m.row and m.row.pre and not m.row.band then
+  if m and m.row and m.row.pre then
     T.assert(vim.api.nvim_buf_get_lines(tb, l - 1, l, false)[1] ~= "", "an indented row is empty at line " .. l)
   end
 end

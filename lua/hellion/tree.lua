@@ -90,10 +90,12 @@ local function on_spine(f, m)
 end
 
 -- A row as the tree draws it: an empty row with an indent gets a space, so
--- the cursor lands after the indent and not at the margin; in the selected
--- level, the guide is lit, and on the cursor's row it is the cursor.
+-- the cursor lands after the indent (or your messages' bar) and not at the
+-- margin (blank_rows.lua keeps that space out of yanks and out of { and });
+-- in the selected level, the guide is lit, and on the cursor's row it is the
+-- cursor.
 function M.decorate(S, m, r)
-  local blank = r.text == "" and r.pre and not r.band
+  local blank = r.text == "" and r.pre
   local f = M.focus(S)
   local lit = f and on_spine(f, m)
   if not blank and not lit then return r end

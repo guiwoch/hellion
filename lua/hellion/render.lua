@@ -827,7 +827,7 @@ local function agent_header(S, a, w)
     table.insert(rows, 3, row(now, { { 0, 3, "HellionDim" }, { 5, #now, "HellionToolHint" } }, { pre = PRE }))
   end
   if S.items[1] and S.items[1].kind == "text" then
-    rows[#rows + 1] = row("")
+    rows[#rows + 1] = row("", {}, { pre = PRE })
     rows[#rows + 1] = row("Report", { { 0, 6, "HellionHeading" } }, { pre = PRE })
   end
   return rows
@@ -849,10 +849,10 @@ local function shell_header(S, sh, w)
     row(head, { { 0, 5, "HellionShell" }, { 7, #head, "HellionHeading" } }, { pre = PRE }),
     row(state, { { 0, #state, bad and "HellionToolError" or sh.done and "HellionToolDone" or "HellionShell" } }, { pre = PRE }),
     row(keys, { { 0, #keys, "HellionDim" } }, { pre = PRE }),
-    row(""),
+    row("", {}, { pre = PRE }),
   }
   vim.list_extend(rows, md.code_rows(sh.command, "bash", PRE, w - 2, S.diagram_source))
-  rows[#rows + 1] = row("")
+  rows[#rows + 1] = row("", {}, { pre = PRE })
   rows[#rows + 1] = row("Output", { { 0, 6, "HellionHeading" } }, { pre = PRE })
   return rows
 end
@@ -968,7 +968,7 @@ local function build(S)
     if #rows > 0 and not no_gap then
       local m = { key = key, kind = "gap", item = item, turn = turn, off = -1, parent = parent,
         levels = tree.levels(key, -1, nil, parent) }
-      rows[#rows + 1] = tree.decorate(S, m, row("", {}, parent and { pre = tree.gap_pre() } or nil))
+      rows[#rows + 1] = tree.decorate(S, m, row("", {}, { pre = parent and tree.gap_pre() or PRE }))
       S.marks[#rows] = m
     end
     S.key_first[key] = S.key_first[key] or (#rows + 1)

@@ -485,10 +485,13 @@ function M.attach(S)
 
     local function fit_float()
       if not (float_win and api.nvim_win_is_valid(float_win)) then return end
-      local h = api.nvim_win_text_height(float_win, {}).all
+      local h = require("hellion.text_rows")(float_win)
       local want = math.max(2, math.min(8, h))
       if want ~= api.nvim_win_get_height(float_win) then
         api.nvim_win_set_height(float_win, want)
+      end
+      if h <= 8 then
+        api.nvim_win_call(float_win, function() vim.fn.winrestview({ topline = 1, skipcol = 0 }) end)
       end
     end
 
@@ -523,7 +526,8 @@ function M.attach(S)
     end
     float_finish = finish
 
-    api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = fbuf, callback = fit_float })
+    api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "CursorMoved", "CursorMovedI" },
+      { buffer = fbuf, callback = fit_float })
     api.nvim_create_autocmd("WinLeave", { buffer = fbuf, once = true, callback = finish })
 
     local fmap = function(modes, lhs, desc)
