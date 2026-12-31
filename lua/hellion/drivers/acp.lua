@@ -130,8 +130,8 @@ end
 
 -- what the agent is doing, for whoever listens (hellion.events); the
 -- session goes with it, so a listener that came late still knows it
-local function report_state(provider, state, sid)
-  events.emit("state", state)
+local function report_state(provider, state, sid, kind)
+  events.emit("state", state, kind)
   events.emit("session", sid, provider)
 end
 
@@ -1364,7 +1364,7 @@ function M.attach(S)
   local function waiting_on(item, what)
     settle(main)
     S.hook.state, S.hook.activity = "waiting", what
-    report_state(S.acp_label, "blocked", acp.session_id)
+    report_state(S.acp_label, "blocked", acp.session_id, what == "question" and "question" or "permission")
     S.ASK.epoch = S.ASK.epoch + 1
     S.redraw()
     focus_ask(item)

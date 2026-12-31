@@ -24,8 +24,31 @@ if not socket or socket == "" then socket = vim.env.HELLION_HERDR_SOCKET end
 local real_bin = vim.fn.exepath("herdr")
 if real_bin == "" then real_bin = vim.env.HERDR_BIN_PATH or "" end
 
+-- Whether Hellion runs in that pane. HERDR_PANE_ID is only inherited: a
+-- program started from a herdr pane (the Herdr app opened from one) hands
+-- it to every terminal it opens, and a Hellion there would speak for a pane
+-- running something else. herdr names the pane's shell; Hellion must be
+-- under it. No answer (an older herdr, the tests' fake) is taken as yes.
+local function in_pane()
+  local r = vim.system({ real_bin, "pane", "process-info", "--pane", pane },
+    { text = true, env = { HERDR_SOCKET_PATH = socket } }):wait(1000)
+  local ok, d = pcall(vim.json.decode, r.stdout or "")
+  local shell = ok and type(d) == "table" and vim.tbl_get(d, "result", "process_info", "shell_pid") or nil
+  if type(shell) ~= "number" then return true end
+  local parent = {}
+  local ps = vim.system({ "ps", "-axo", "pid=,ppid=" }, { text = true }):wait(1000)
+  for p, pp in (ps.stdout or ""):gmatch("(%d+)%s+(%d+)") do parent[tonumber(p)] = tonumber(pp) end
+  local p = vim.fn.getpid()
+  for _ = 1, 64 do
+    if p == shell then return true end
+    p = parent[p]
+    if not p or p <= 1 then return false end
+  end
+  return false
+end
+
 local function active()
-  return vim.env.HERDR_ENV == "1" and pane ~= nil and pane ~= "" and real_bin ~= ""
+  return vim.env.HERDR_ENV == "1" and pane ~= nil and pane ~= "" and real_bin ~= "" and in_pane()
 end
 
 -- herdr keeps only reports numbered above the last one it took; the clock
@@ -205,8 +228,19 @@ end
 
 local viewer -- the session viewer's state (S), once one runs
 
+-- herdr's context, inherited from a pane Hellion isn't in: the provider
+-- (and its herdr hooks) must not have it either
+local INHERITED = { "HERDR_ENV", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID", "HERDR_SOCKET_PATH" }
+local function without_herdr(env)
+  for _, k in ipairs(INHERITED) do env[k] = nil end
+  return env
+end
+
 function M.setup()
-  if not active() then return end
+  if not active() then
+    if pane and pane ~= "" then events.on("provider_env", without_herdr) end
+    return
+  end
   events.on("viewer", function(S) viewer = S end)
   events.on("state", state)
   events.on("session", session)

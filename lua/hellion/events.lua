@@ -3,7 +3,7 @@
 -- listens. Hellion runs the same with none loaded.
 --
 --   viewer (S)               a session viewer started
---   state (state)            idle, working or blocked
+--   state (state, kind)      idle, working or blocked (kind: permission or question)
 --   session (sid, provider)  the session shown changed
 --   title (text)             the terminal title changed
 --   provider_env (env)       filter: the environment a provider runs in
