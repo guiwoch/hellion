@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Run from inside Hellion (an agent's shell), the viewer under test would
 # inherit the live session's variables: HELLION_SESSION_ID makes it try to load
 # that session from the fake agent, and the refusal resets it mid-test.
-while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep '^HELLION_')
+while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(HELLION_|HERDR_|HC_)')
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/hellion-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 

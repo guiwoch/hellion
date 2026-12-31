@@ -7,6 +7,10 @@ function M.load()
   if vim.env.HERDR_ENV == "1" and vim.env.HERDR_PANE_ID and vim.env.HERDR_PANE_ID ~= "" then
     require("hellion.integrations.herdr").setup()
   end
+  -- the Herdr app: a herdr-core terminal
+  if vim.env.HC_TERMINAL_SOCKET and vim.env.HC_TERMINAL_SOCKET ~= "" then
+    require("hellion.integrations.herdr_app").setup()
+  end
 end
 
 return M
