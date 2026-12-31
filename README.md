@@ -33,7 +33,7 @@ Changes are plain data:
 | `remove = id` | with all under it |
 
 Fields every node knows: `text`, `open`, `hidden`, `gap` (empty rows above), `keys`,
-`indent` (cells further in than what it is under), `guide` (`{ text, highlight }`: a line beside
+`indent` (cells further in than what it is under), `guide` (`{ text, highlight, cells further in }`: a line beside
 all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: new text doesn't fade in).
 
 `doc:reveal(view, id, "top"|"centre"|"bottom")`, `doc:to_end(view)`, `doc:text(id)`,

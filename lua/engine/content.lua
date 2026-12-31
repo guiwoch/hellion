@@ -61,7 +61,7 @@ function C.guides(n)
   local p = n.parent
   while p and p.parent do
     local g = p.data.guide
-    if g then out = out or {} vim.list_extend(out, { p.indent, g[1], g[2] }) end
+    if g then out = out or {} vim.list_extend(out, { p.indent + (g[3] or 0), g[1], g[2] }) end
     p = p.parent
   end
   return out

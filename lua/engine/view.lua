@@ -35,7 +35,8 @@ function V:look(a, b)
   local out, guides = {}, {}
   self.flow:each(a, b, function(n, i, r)
     if guides[n] == nil then guides[n] = self.content.guides(n) or false end
-    out[r] = { spans = self.flow:laid(n).spans[i], tints = self.tinting:spans(n, i), guides = guides[n] or nil }
+    local L = self.flow:laid(n)
+    out[r] = { spans = L.spans[i], over = L.over[i], tints = self.tinting:spans(n, i), guides = guides[n] or nil }
   end)
   return out
 end

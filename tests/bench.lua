@@ -22,7 +22,7 @@ say("first screen", 30, { (time(c)) })
 say("  the rest, per slice", 8, rest())
 io.stdout:write(("     %d rows, %d nodes\n"):format(v.flow:total(), #c))
 local function stream(id, bytes, motion)
-  time({ { set = id, kind = "markdown", text = "", gap = 1, motion = motion } })
+  time({ { set = id, kind = "markdown", live = true, text = "", gap = 1, motion = motion } })
   local t, n = {}, 0
   while n < bytes do for w in T.answer(r):gmatch("%S+%s*") do n = n + #w t[#t + 1] = time({ { append = id, text = w } }) end end
   return t

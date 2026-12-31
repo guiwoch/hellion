@@ -35,26 +35,31 @@ T.done({
     end
   end },
   { "markdown: the parts", function()
-    T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend"),
-      { "one two", "", "three", "• a", "• b", "", "  lua", "  x = 1", "", "T", "", "end" })
+    T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend\n> q\n\n| a | b |\n|--|--|\n| 1 | *2* |\n"),
+      { "one two", "", "three", "• a", "• b", "", "", "x = 1", "", "", "T", "end", "▏ q", "", "a │ b", "──┼──", "1 │ 2" })
   end },
   { "markdown: marks go, colours stay", function()
-    local t, L = rows("a **b** `c` *d* [e](u) 2*3 x_y")
-    T.eq(t, { "a b c d e 2*3 x_y" })
-    T.eq(L.spans[1], { 2, 3, "EngineBold", 4, 5, "EngineCode", 6, 7, "EngineItalic", 8, 9, "EngineLink" })
+    local t, L = rows("a **b** `c` *d* [e](u) 2*3 x_y \\*z")
+    T.eq(t, { "a b c d e 2*3 x_y *z" })
+    T.eq(L.spans[1], { 0, 2, "EngineText", 2, 3, "EngineBold", 3, 4, "EngineText", 4, 5, "EngineCode", 5, 6, "EngineText", 6, 7, "EngineItalic", 7, 8, "EngineText", 8, 9, "EngineLink", 9, 20, "EngineText" })
   end },
   { "markdown: letter by letter ends the same, and rows passed stay", function()
     local r = T.rng(3)
-    for _ = 1, 6 do
-      local s, L, was = T.answer(r), md.new(70, "  "), {}
+    for k = 1, 8 do
+      local s = T.answer(r) .. (k % 2 == 0 and "\n| one | two |\n|---|---|\n| " .. T.words(r, 9) .. " | x |\n\nafter" or "")
+      local L, was, done = md.new(70, "  ", { live = true }), {}, 0
       for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
         md.feed(L, ch)
-        for i = 1, #was - 1 do if was[i] ~= L.text[i] then error(("row %d of %d: %q -> %q"):format(i, #was, was[i], tostring(L.text[i]))) end end
-        was = vim.list_slice(L.text, 1, L.n)
+        if not L.rows0 then -- (a table's columns move while it comes)
+          for i = 1, #was - 2 do if was[i] ~= L.text[i] then error(("row %d of %d: %q -> %q"):format(i, #was, was[i], tostring(L.text[i]))) end end
+        end
+        assert(L.done >= done) done = L.done
+        was = L.rows0 and {} or vim.list_slice(L.text, 1, L.n)
       end
-      local M = md.new(70, "  ")
-      md.feed(M, s)
-      T.eq(L.text, M.text) T.eq(L.spans, M.spans)
+      local M, N = md.new(70, "  ", { live = true }), md.new(70, "  ", {})
+      md.feed(M, s) md.feed(N, s)
+      T.eq(L.text, M.text) T.eq(L.spans, M.spans) T.eq(L.over, M.over)
+      T.eq(N.text, M.text)
     end
   end },
   { "a wrong change is refused, the others count", function()
@@ -76,11 +81,11 @@ T.done({
     c:apply({ { append = "4", text = "x" } }) c:release(function() return 0 end) follow(f, m)
     assert(m[4]:find("can't show later"), m[4]) T.eq({ m[5], #m }, { "after", 5 })
   end },
-  { "line: right side, cut with …, leaves when tight", function()
-    local function l(w, text) return blocks.layout({ kind = "line", indent = 0, data = { right = "12s" } }, text, w).text[1] end
-    T.eq(l(30, "hello"), "hello" .. (" "):rep(22) .. "12s")
-    T.eq(l(20, "日本語日本語日本語"), "日本語日本語日…  12s")
-    T.eq(l(8, "hello world"), "hello w…")
+  { "line: right side beyond the text, cut with …, leaves when tight", function()
+    local function l(w, text) local L = blocks.layout({ kind = "line", indent = 0, data = { right = "12s" } }, text, w) return L.text[1], L.over[1] end
+    T.eq({ l(30, "hello") }, { "hello", { 27, "12s", "EngineFaint" } })
+    T.eq({ l(20, "日本語日本語日本語") }, { "日本語日本語日…", { 17, "12s", "EngineFaint" } })
+    T.eq({ l(8, "hello world") }, { "hello w…" })
   end },
   { "paces: all comes out, in whole letters, faster when more waits", function()
     for name, pace in pairs(motion.paces) do

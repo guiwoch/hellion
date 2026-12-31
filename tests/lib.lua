@@ -25,7 +25,7 @@ function T.turn(out, i, r, open)
     add({ set = id .. "/w" .. k, under = id .. "/w", indent = 2, kind = "line", guide = { "│", "EngineGuide" }, text = "edit " .. T.words(r, 8), open = open, keys = { d = "detail" } })
     add({ set = id .. "/w" .. k .. "d", under = id .. "/w" .. k, indent = 2, kind = "diff", text = T.diff(r, 5 + r(25)) })
   end
-  add({ set = id .. "/a", kind = "markdown", text = T.answer(r), gap = 1 })
+  add({ set = id .. "/a", kind = "markdown", live = true, text = T.answer(r), gap = 1 })
 end
 -- a random change to what is there; returns the changes
 function T.change(r, content, state)

@@ -1,162 +1,258 @@
--- Markdown that grows. Rows once finished are never laid out again; only the open paragraph is.
--- text[i]: the row. spans[i]: { from, to, hl, … } in bytes, 0-based, or nil.
-local W = require("engine.wrap")
+-- Markdown that grows. Rows once finished are never laid out again; only the open
+-- paragraph or table is.
+--
+-- A state has text, spans, over by row (see blocks.lua) and n, how many. done: how many
+-- of them are final. The look is data.style, by name (blocks.styles); data.base: the
+-- highlight of plain text; data.live: more is coming.
+local W, inline, colours = require("engine.wrap"), require("engine.inline"), require("engine.code")
 local M = {}
 local find, sub, match = string.find, string.sub, string.match
 
--- a star inside a word (2*3) is a star
-local function opens(s, a) return a == 1 or not find(s, "^[%w\128-\255]", a - 1) end
+M.plain = { text = "EngineText", bold = "EngineBold", italic = "EngineItalic", bold_italic = "EngineBold", code = "EngineCode", link = "EngineLink",
+  title = "EngineTitle", bullet = "EngineText", quote = "EngineFaint", rule = "EngineFaint", line = "EngineFaint", block = nil, lang = "EngineFaint" }
 
--- `code` **bold** *it* [text](url): the text without the marks, and its spans
-local function inline(s)
-  if not find(s, "[`*%[]") then return s, nil end
-  local out, spans, at, i = {}, {}, 0, 1
-  local function put(t, hl)
-    if t == "" then return end
-    if hl then spans[#spans + 1] = at spans[#spans + 1] = at + #t spans[#spans + 1] = hl end
-    out[#out + 1] = t
-    at = at + #t
-  end
-  while true do
-    local a = find(s, "[`*%[]", i)
-    if not a then put(sub(s, i)) break end
-    put(sub(s, i, a - 1))
-    local c = sub(s, a, a)
-    local _, e, t
-    if c == "`" then _, e, t = find(s, "^`([^`]+)`", a) if e then put(t, "EngineCode") end
-    elseif c == "[" then _, e, t = find(s, "^%[([^%]]+)%]%([^)]+%)", a) if e then put(t, "EngineLink") end
-    elseif opens(s, a) then
-      _, e, t = find(s, "^%*%*(.-)%*%*", a)
-      if e and t ~= "" then put(t, "EngineBold")
-      else e = nil _, e, t = find(s, "^%*([^%s*][^*]*)%*", a) if e then put(t, "EngineItalic") end end
-    end
-    if e then i = e + 1 else put(c) i = a + 1 end
-  end
-  return table.concat(out), #spans > 0 and spans or nil
-end
-
--- the end of a text still arriving: a mark begun counts as closed, half a mark isn't shown
-local function closed(s)
-  local i, open = 1, nil
-  while true do
-    local a = find(s, "[`*%[]", i)
-    if not a then break end
-    local c, two = sub(s, a, a), sub(s, a, a + 1) == "**"
-    if open then
-      if open == "`" and c == "`" or open == "**" and two or open == "*" and c == "*" and not two then i, open = a + #open, nil else i = a + 1 end
-    elseif c == "[" then
-      local _, e = find(s, "^%[[^%]]*%]%([^)]*%)", a)
-      if not e then
-        local label = match(s, "^%[([^%]]*)$", a) or match(s, "^%[([^%]]*)%]$", a) or match(s, "^%[([^%]]*)%]%([^)]*$", a)
-        if label then return sub(s, 1, a - 1) .. (label ~= "" and "[" .. label .. "](.)" or "") end
-      end
-      i = (e or a) + 1
-    elseif c == "*" and not opens(s, a) then i = a + (two and 2 or 1)
-    else
-      open = two and "**" or c
-      i = a + #open
-      if c == "*" and not two and find(s, "^%s", i) then open = nil end
-      if i > #s then return sub(s, 1, a - 1) end
-    end
-  end
-  if not open then return s end
-  if open == "**" and sub(s, -1) == "*" then s = sub(s, 1, -2) end
-  return s .. open
-end
-
-local function para(L, s, first, rest, hl)
-  local spans
-  s, spans = inline(s)
-  if hl then spans = { 0, #s, hl } end
-  local r = W.wrap(s, L.width - W.width(L.indent) - W.width(rest))
-  local k = 1
-  for i = 1, #r, 2 do
-    local n = L.n + 1
-    L.n = n
-    local lead = L.indent .. (i == 1 and first or rest)
-    L.text[n] = lead .. sub(s, r[i], r[i + 1])
-    local cut
-    if spans then
-      local a, b, off = r[i] - 1, r[i + 1], #lead - r[i] + 1
-      while k <= #spans and spans[k + 1] <= a do k = k + 3 end
-      local j = k
-      while j <= #spans and spans[j] < b do
-        cut = cut or {}
-        cut[#cut + 1] = math.max(spans[j], a) + off
-        cut[#cut + 1] = math.min(spans[j + 1], b) + off
-        cut[#cut + 1] = spans[j + 2]
-        j = j + 3
-      end
-    end
-    L.spans[n] = cut
-  end
-end
-
-local function plain(L, s, hl)
+local function push(L, row, spans, over)
   local n = L.n + 1
+  L.n, L.text[n], L.spans[n], L.over[n] = n, L.indent .. row, spans, over
+end
+
+-- `first` before the first row, `rest` before the others: { text, highlight } each
+local function wrapped(L, s, first, rest, base, room)
+  local spans
+  s, spans = inline.read(s, base, L.style, L.open)
+  local r, k = W.wrap(s, room - W.width(rest[1])), 1
+  for i = 1, #r, 2 do
+    local lead = i == 1 and first or rest
+    local off = #L.indent + #lead[1]
+    local cut = lead[2] and { off - #lead[1] + (lead[3] or 0), off - 1, lead[2] } or {}
+    local a, b = r[i] - 1, r[i + 1]
+    while k <= #spans and spans[k + 1] <= a do k = k + 3 end
+    local j = k
+    while j <= #spans and spans[j] < b do
+      local n = #cut
+      cut[n + 1], cut[n + 2], cut[n + 3] = math.max(spans[j], a) + off - a, math.min(spans[j + 1], b) + off - a, spans[j + 2]
+      j = j + 3
+    end
+    push(L, lead[1] .. sub(s, r[i], r[i + 1]), cut)
+  end
+end
+local NONE = { "" }
+
+local function gap(L) if L.gap then push(L, "") L.gap = false end end
+local function want_gap(L) L.gap = L.n > 0 end
+
+-- one row of a block of code, its band to the right edge, a label at its end
+local function banded(L, s, hl, label)
+  local band, at = L.style.block, #L.indent
+  local spans, over = {}, nil
+  if band and s ~= "" then spans = { at, at + #s, band } end
+  if hl then for k = 1, #hl, 3 do vim.list_extend(spans, { hl[k] + at, hl[k + 1] + at, hl[k + 2] }) end end
+  local from, to = W.width(L.indent) + W.width(s), W.width(L.indent) + L.room - W.width(label or "")
+  if to > from and band then over = { from, (" "):rep(to - from), band } end
+  if label then over = vim.list_extend(over or {}, { to, label, L.style.lang }) end
+  push(L, s, spans, over)
+end
+
+local function recolour_fence(L)
+  local f = L.fence
+  local c = colours(f.body, f.lang)
+  local n = L.n
+  for i, s in ipairs(f.body) do
+    L.n = f.first + i - 1
+    banded(L, s, c[i])
+  end
   L.n = n
-  L.text[n] = L.indent .. s
-  L.spans[n] = hl and { #L.indent, #L.indent + #s, hl } or nil
+  L.recolour = math.min(L.recolour or math.huge, f.first + 1)
 end
 
-local function gap(L) if L.gap then plain(L, "") L.gap = false end end
-
-local function close_para(L)
-  local p = L.para
-  if p then gap(L) para(L, p.s, p.first, p.rest, p.hl) L.para = nil end
+local function cells(s)
+  local out = {}
+  for c in (s:gsub("^%s*|", ""):gsub("|%s*$", "") .. "|"):gmatch("(.-)|") do out[#out + 1] = vim.trim(c) end
+  return out
 end
 
--- one whole line
+-- columns share the room: the narrow ones keep their width, the wide ones wrap
+local function table_rows(L, lines)
+  local grid, cols = {}, 0
+  for _, l in ipairs(lines) do
+    if not l:gsub("^%s*|", ""):gsub("|%s*$", ""):find("^[%s:|%-]+$") then
+      grid[#grid + 1] = cells(l)
+      cols = math.max(cols, #grid[#grid])
+    end
+  end
+  if cols == 0 then return end
+  local nat = {}
+  for r, row in ipairs(grid) do
+    for c = 1, cols do
+      local t, spans = inline.read(row[c] or "", r == 1 and L.style.bold or L.style.text, L.style, false)
+      row[c] = { t, spans }
+      nat[c] = math.max(nat[c] or 1, W.width(t))
+    end
+  end
+  local widths, order, left = {}, {}, L.room - 3 * (cols - 1)
+  for c = 1, cols do order[c] = c end
+  table.sort(order, function(a, b) if nat[a] ~= nat[b] then return nat[a] < nat[b] end return a < b end)
+  for i, c in ipairs(order) do
+    widths[c] = math.max(math.min(nat[c], math.floor(left / (cols - i + 1))), math.min(nat[c], 6))
+    left = left - widths[c]
+  end
+  local tall = false
+  for r, row in ipairs(grid) do
+    for c = 1, cols do
+      row[c][3] = W.wrap(row[c][1], widths[c])
+      if r > 1 and #row[c][3] > 2 then tall = true end
+    end
+  end
+  local rule = {}
+  for c = 1, cols do rule[c] = ("─"):rep(widths[c]) end
+  rule = table.concat(rule, "─┼─")
+  local at = #L.indent
+  for r, row in ipairs(grid) do
+    local height = 1
+    for c = 1, cols do height = math.max(height, #row[c][3] / 2) end
+    for k = 1, height do
+      local text, spans = "", {}
+      for c = 1, cols do
+        local cell, p = row[c], row[c][3]
+        local a, b = p[2 * k - 1], p[2 * k]
+        local s = a and sub(cell[1], a, b) or ""
+        if a then
+          for j = 1, #cell[2], 3 do
+            local x, y = math.max(cell[2][j], a - 1), math.min(cell[2][j + 1], b)
+            if y > x then vim.list_extend(spans, { at + #text + x - a + 1, at + #text + y - a + 1, cell[2][j + 2] }) end
+          end
+        end
+        text = text .. s
+        if c < cols then
+          text = text .. (" "):rep(widths[c] - W.width(s))
+          vim.list_extend(spans, { at + #text + 1, at + #text + 1 + #"│", L.style.line })
+          text = text .. " │ "
+        end
+      end
+      push(L, (text:gsub("%s+$", "")), spans)
+    end
+    if r == 1 or tall and r < #grid then push(L, rule, { at, at + #rule, L.style.line }) end
+  end
+end
+
+local function close(L) -- the paragraph or table still open
+  if L.para then
+    gap(L)
+    wrapped(L, L.para, NONE, NONE, L.base, L.room)
+    L.para = nil
+  elseif L.rows then
+    want_gap(L) gap(L)
+    table_rows(L, L.rows)
+    L.rows = nil
+  end
+end
+
 local function line(L, s)
-  if L.fence then
-    if find(s, "^%s*```%s*$") then L.fence = nil L.gap = true else plain(L, "  " .. s:gsub("\t", "  "), "EngineBlock") end
+  local f = L.fence
+  if f then
+    if find(s, "^%s*" .. f.mark) then
+      if f.lang ~= "" and #f.body > 0 then recolour_fence(L) end
+      banded(L, "")
+      L.fence, L.gap = nil, true
+    else
+      f.body[#f.body + 1] = s
+      banded(L, s)
+    end
     return
   end
-  if find(s, "^%s*$") then close_para(L) L.gap = L.n > 0 return end
-  local lang = match(s, "^%s*```(.*)$")
-  if lang then close_para(L) gap(L) L.fence = true plain(L, "  " .. lang, "EngineFaint") return end
-  local h = match(s, "^#+%s+(.*)$")
-  if h then close_para(L) L.gap = L.gap or L.n > 0 L.para = { s = h, first = "", rest = "", hl = "EngineTitle" } close_para(L) L.gap = true return end
-  local ind, mark, item = match(s, "^(%s*)([-*])%s+(.*)$")
-  if not ind then ind, mark, item = match(s, "^(%s*)(%d+%.)%s+(.*)$") end
+  if L.rows then
+    if find(s, "^%s*|") then L.rows[#L.rows + 1] = s return end
+    close(L)
+  end
+  if not find(s, "%S") then
+    close(L)
+    want_gap(L)
+    return
+  end
+  local mark, lang = match(s, "^%s*(```+)%s*([%w_+-]*)")
+  if not mark then mark, lang = match(s, "^%s*(~~~+)%s*([%w_+-]*)") end
+  if mark then
+    close(L) want_gap(L) gap(L)
+    banded(L, "", nil, lang ~= "" and lang .. " " or nil)
+    L.fence = { mark = mark, lang = lang, body = {}, first = L.n }
+    return
+  end
+  local title = match(s, "^#+%s+(.*)$")
+  if title then
+    close(L) want_gap(L) gap(L)
+    return wrapped(L, title, NONE, NONE, L.style.title, L.room)
+  end
+  if find(s, "^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
+    close(L) want_gap(L) gap(L)
+    local t = ("─"):rep(L.room)
+    return push(L, t, { #L.indent, #L.indent + #t, L.style.rule })
+  end
+  if find(s, "^%s*|") then
+    close(L)
+    L.rows = { s }
+    return
+  end
+  local quoted = match(s, "^%s*>%s?(.*)$")
+  if quoted then
+    close(L) gap(L)
+    local bar = { "▏ ", L.style.quote }
+    return wrapped(L, quoted, bar, bar, L.style.quote, L.room)
+  end
+  local ind, bullet, item = match(s, "^(%s*)([-*+])%s+(.*)$")
+  if not ind then ind, bullet, item = match(s, "^(%s*)(%d+[.)])%s+(.*)$") end
   if ind then
-    close_para(L)
-    local first = ind .. (find(mark, "%d") and mark or "•") .. " "
-    L.para = { s = item, first = first, rest = (" "):rep(W.width(first)) }
-    return
+    close(L) gap(L)
+    local lead = (" "):rep(math.floor(#ind / 2) * 2)
+    local first = lead .. (find(bullet, "^%d") and bullet or "•") .. " "
+    return wrapped(L, item, { first, L.style.bullet, #lead }, { (" "):rep(W.width(first)) }, L.base, L.room)
   end
-  s = s:gsub("^%s+", "")
-  if L.para then L.para.s = L.para.s .. " " .. s else L.para = { s = s, first = "", rest = "" } end
+  if L.para then L.para = L.para .. " " .. s else L.para = s end
 end
 
-function M.new(width, indent)
-  return { width = width, indent = indent, text = {}, spans = {}, n = 0, done = 0, tail = "", gap = false }
+function M.new(width, indent, data, styles)
+  local style = data and data.style and styles and styles[data.style] or M.plain
+  return { room = math.max(1, width - W.width(indent) - (data and data.margin or 0)), indent = indent, style = style, base = data and data.base or style.text,
+    live = data and data.live, text = {}, spans = {}, over = {}, n = 0, done = 0, tail = "", gap = false }
 end
 
--- more text. Returns the first row that may differ.
+local BIG = 80 -- lines of code beyond which colours wait for the block's end
+
+-- More text. Returns the first row that may differ; L.recolour: one before it whose colours do.
 function M.feed(L, s)
   local from = L.done + 1
-  for i = L.n, L.done + 1, -1 do L.text[i], L.spans[i] = nil, nil end
-  L.n, L.gap = L.done, L.gap0 or false
-  L.para = L.para0
-  local all, i = L.tail .. s, 1
+  for i = L.n, from, -1 do L.text[i], L.spans[i], L.over[i] = nil, nil, nil end
+  L.n, L.gap, L.para, L.rows, L.recolour = L.done, L.gap0 or false, L.para0, L.rows0, nil
+  L.open = false
+  local all, i, lines = L.tail .. s, 1, 0
   while true do
     local e = find(all, "\n", i, true)
     if not e then break end
     line(L, sub(all, i, e - 1))
-    i = e + 1
+    i, lines = e + 1, lines + 1
   end
   L.tail = sub(all, i)
-  -- all up to here is final, but for the paragraph still open
-  L.done, L.gap0, L.para0 = L.n, L.gap, L.para
-  if L.para or L.tail ~= "" then
-    local fence = L.fence
-    if L.para then L.para = { s = L.para.s, first = L.para.first, rest = L.para.rest, hl = L.para.hl } end
-    if L.tail ~= "" and not (find(L.tail, "^%s*`+%a*$")) then line(L, L.tail) end
-    if L.para then L.para.s = closed(L.para.s) end
-    close_para(L)
-    L.fence = fence
+  local f = L.fence
+  if f and lines > 0 and f.lang ~= "" and #f.body > 0 and (#f.body <= BIG or not L.live) then recolour_fence(L) end
+  -- all up to here is final, but for a paragraph or table still open
+  L.done, L.gap0, L.para0, L.rows0 = L.n, L.gap, L.para, L.rows
+  L.open = L.live
+  local t = L.tail
+  if L.rows then L.rows = vim.list_slice(L.rows) end
+  if f then
+    if t ~= "" and not find(t, "^%s*`+$") then banded(L, t) end
+    if t ~= "" and not L.live and find(t, "^%s*" .. f.mark) then
+      L.n = L.n - 1
+      L.text[L.n + 1], L.spans[L.n + 1], L.over[L.n + 1] = nil, nil, nil
+    elseif t ~= "" and not L.live and f.lang ~= "" then
+      f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil
+    end
+    banded(L, "")
+  elseif t ~= "" then
+    -- (half a mark says nothing yet)
+    if not (L.live and find(t, "^%s*[`~#>|*+_-]*%s*$")) then line(L, t) end
+    if L.fence then banded(L, "") L.fence = nil end
   end
+  close(L)
   return from
 end
 

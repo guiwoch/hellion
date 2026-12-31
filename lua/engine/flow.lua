@@ -159,6 +159,7 @@ function F:grew(n, text)
     return relay(self, n)
   end
   local a = redo(self, n, from, old, was)
+  if L.recolour then self.recolour[#self.recolour + 1] = { n, L.recolour } end
   if self.on_grew then self.on_grew(n, a, was[a] or "") end
 end
 

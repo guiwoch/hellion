@@ -6,9 +6,9 @@ P.__index = P
 local ns = api.nvim_create_namespace("engine")
 local by_win = {}
 
--- look(first, last) -> { [row] = { spans, tints, guides } }
+-- look(first, last) -> { [row] = { spans, tints, over, guides } }
 --   spans, tints: { from, to, highlight, … } in bytes, to = -1: the row's end
---   guides: { column, text, highlight, … }
+--   over, guides: { column, text, highlight, … }, drawn over the row
 function P.new(win, look)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].undolevels, vim.bo[buf].modifiable, vim.bo[buf].bufhidden = -1, false, "wipe"
@@ -57,6 +57,13 @@ local function colour(buf, r, spans, priority)
   end
 end
 
+local function above(buf, r, list)
+  for k = 1, #list, 3 do
+    api.nvim_buf_set_extmark(buf, ns, r, 0, { virt_text = { { list[k + 1], list[k + 2] } }, virt_text_win_col = list[k],
+      virt_text_pos = "overlay", ephemeral = true })
+  end
+end
+
 api.nvim_set_decoration_provider(ns, {
   on_win = function(_, win, buf, top, bot)
     local p = by_win[win]
@@ -70,10 +77,8 @@ api.nvim_set_decoration_provider(ns, {
       if x then
         if x.spans then colour(buf, r, x.spans, 100) end
         if x.tints then colour(buf, r, x.tints, 4000) end
-        for k = 1, #(x.guides or {}), 3 do
-          api.nvim_buf_set_extmark(buf, ns, r, 0, { virt_text = { { x.guides[k + 1], x.guides[k + 2] } }, virt_text_win_col = x.guides[k],
-            virt_text_pos = "overlay", ephemeral = true })
-        end
+        if x.over then above(buf, r, x.over) end
+        if x.guides then above(buf, r, x.guides) end
       end
     end
   end,
