@@ -42,7 +42,9 @@ end
 
 function M.text_width(S)
   local info = vim.fn.getwininfo(S.win)[1]
-  return math.max(30, math.min(md.MAX_WIDTH, info.width - info.textoff - 3))
+  local w = info.width - info.textoff - 3
+  if md.MAX_WIDTH > 0 then w = math.min(md.MAX_WIDTH, w) end
+  return math.max(30, w)
 end
 
 function M.tool_is_open(S, item)

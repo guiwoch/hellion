@@ -6,14 +6,14 @@
 --   return {
 --     palette = { yellow = "#ffcc00" },          -- names in markdown.lua's C
 --     highlights = { HellionCode = { fg = "#cc8c3c", italic = true } },
---     max_width = 110,                           -- transcript text width
+--     max_width = 110,                           -- cap on transcript text width (0, the default: the window's)
 --     max_output = 80,                           -- tool output lines shown
 --   }
 --
 -- (Not "settings": those are a session's model/effort, kept over a reload.)
 local M = {}
 
-local DEFAULTS = { palette = {}, highlights = {}, max_width = 100, max_output = 60 }
+local DEFAULTS = { palette = {}, highlights = {}, max_width = 0, max_output = 60 }
 local TYPES = { palette = "table", highlights = "table", max_width = "number", max_output = "number" }
 
 M.values = vim.deepcopy(DEFAULTS)
