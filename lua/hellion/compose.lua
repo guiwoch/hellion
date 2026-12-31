@@ -136,7 +136,7 @@ function run(argv) {
 
   local function fit_compose()
     if not (S.compose_win and api.nvim_win_is_valid(S.compose_win)) then return end
-    local h = api.nvim_win_text_height(S.compose_win, {}).all
+    local h = require("hellion.text_rows")(S.compose_win)
     local want = math.max(1, math.min(MAX_COMPOSE, h))
     if want ~= api.nvim_win_get_height(S.compose_win) then
       api.nvim_win_set_height(S.compose_win, want)
@@ -322,7 +322,7 @@ function run(argv) {
   wo.winhighlight = "HellionUserBar:HellionPrompt"
   api.nvim_set_current_win(S.win)
 
-  api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP", "CursorMovedI" },
+  api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP", "CursorMoved", "CursorMovedI" },
     { buffer = S.compose_buf, callback = fit_compose })
   api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" },
     { buffer = S.compose_buf, callback = highlight })

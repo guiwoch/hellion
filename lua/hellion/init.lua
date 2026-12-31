@@ -141,9 +141,21 @@ function M.start(opts)
     end
   end
 
-  api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
-    callback = function()
-      if api.nvim_win_is_valid(win) and render.text_width(S) ~= S.cur_width then S.redraw() end
+  local function refit()
+    if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf and render.text_width(S) ~= S.cur_width then S.redraw() end
+  end
+  api.nvim_create_autocmd({ "WinResized", "VimResized" }, { callback = refit })
+  -- The columns left of the text (line numbers, signs) also take from its
+  -- width, and no event says when: the numbers widen as the history grows.
+  -- Rows as wide as the window (your messages) would wrap, each with a blank
+  -- row after it. So the width is compared after each draw of the screen.
+  local refitting = false
+  api.nvim_set_decoration_provider(api.nvim_create_namespace("hellion_refit"), {
+    on_end = function()
+      if refitting or not S.cur_width or not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= buf
+        or render.text_width(S) == S.cur_width then return end
+      refitting = true
+      vim.schedule(function() refitting = false; refit() end)
     end,
   })
 
@@ -364,6 +376,7 @@ function M.start(opts)
   map("zM", function() fold_all("turns") end, "Fold every turn to its prompt")
   map("zR", function() fold_all("open") end, "Unfold every turn and its work")
   map("zX", function() fold_all("reset") end, "Back to the default folds")
+  require("hellion.blank_rows").setup(buf)
   map("]]", function() jump("user") end, "Next message of yours")
   map("[[", function() jump("user", true) end, "Previous message of yours")
   map("]t", function() jump("tool") end, "Next tool call")

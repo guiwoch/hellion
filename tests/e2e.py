@@ -128,6 +128,55 @@ def flow_new_session(t):
 flow_new_session.args = lambda t: ["-new", t.work]
 
 
+def flow_gutter_widens(t):
+    """Your messages stay whole when the columns left of the text widen
+    (line numbers past 99, a sign column) with the window's size the same."""
+    t.wait("Opus medium")
+    send(t, "a message as wide as the window")
+    t.wait("✓ done")
+    time.sleep(1)  # the turn's own last redraws would hide the bug
+    win = "bufwinid('Hellion transcript')"
+    wrapped = ("len(filter(range(0, line('$', %s) - 1), {_, l -> nvim_win_text_height(%s, "
+               "{'start_row': l, 'end_row': l}).all > 1}))" % (win, win))
+    assert_(t.nvim(wrapped).strip() == "0", "rows wrap before: %r" % t.nvim(wrapped))
+    off = "getwininfo(%s)[0].textoff" % win
+    before = int(t.nvim(off))
+    t.nvim("setwinvar(%s, '&signcolumn', 'yes:2')" % win)
+    end = time.time() + 5
+    while time.time() < end and (int(t.nvim(off)) == before or t.nvim(wrapped).strip() != "0"):
+        time.sleep(0.1)
+    assert_(int(t.nvim(off)) > before, "the sign column did not widen")
+    assert_(t.nvim(wrapped).strip() == "0", "rows wrap: %r" % t.nvim(wrapped))
+
+flow_gutter_widens.args = lambda t: ["-new", t.work]
+
+
+def flow_message_padding(t):
+    """On the blank rows of your message the cursor is in the text's column,
+    not on the bar, and the band keeps its width."""
+    t.wait("Opus medium")
+    send(t, "a padded message")
+    t.wait("✓ done")
+    t.keys("Escape")
+    t.keys("C-w", "k")
+    t.keys("/a padded", "Enter", "0")
+    time.sleep(0.3)
+    at = lambda: [int(v) for v in t.tmux("display", "-p", "#{cursor_x},#{cursor_y}").split(",")]
+    x, y = at()
+    assert_(t.screen().splitlines()[y].find("a padded") == x, "the cursor should start on the message")
+    cols = int(t.nvim("virtcol('$')"))
+    for key, row in (("j", y + 1), ("k", y), ("k", y - 1)):
+        t.keys(key)
+        time.sleep(0.3)
+        assert_(at() == [x, row], "after %s the cursor is at %r, not %r" % (key, at(), [x, row]))
+        assert_(int(t.nvim("virtcol('$')")) == cols, "the band's width changed on row %d" % row)
+    t.keys("j", "j", "j")  # past the message: the blank row before the answer
+    time.sleep(0.3)
+    assert_(at() == [x, y + 2], "after the message the cursor is at %r, not %r" % (at(), [x, y + 2]))
+
+flow_message_padding.args = lambda t: ["-new", t.work]
+
+
 def flow_launcher_resume(t):
     """The launcher lists an earlier session; <CR> on it resumes it."""
     t.wait("Earlier work")
@@ -236,6 +285,51 @@ def flow_tree_cursor(t):
     assert_("HellionHiddenCursor" not in t.nvim("&guicursor"), "the real cursor is back")
 
 flow_tree_cursor.args = lambda t: ["-new", t.work]
+
+
+def flow_compose_wrap(t):
+    """Typing across the box's right edge never scrolls the text away: when it
+    ends exactly at the edge, the box already has the row the cursor goes to."""
+    t.wait("Opus medium")
+    t.keys("i")
+    t.type("FIRST ")
+    t.wait("FIRST")
+    width = 140 - 2  # the prompt column
+    for word in ("abcdefg ", "x"):  # wrapping at words, then inside one long word
+        text = "FIRST " + (word * width)[:width * 2 + 2 - 6]
+        for i in range(7, len(text) + 1):
+            t.type(text[i - 1])
+            if min(i % width, -i % width) > 9:
+                continue  # look only around the edges
+            end = time.time() + 3
+            while t.nvim("getline('.')") != text[:i] and time.time() < end:
+                time.sleep(0.02)
+            time.sleep(0.05)
+            screen = t.screen()
+            assert_("FIRST" in screen and "<<" not in screen, "text scrolled away at %d characters:\n%s" % (i, screen))
+        # Backspace over the edge: the box shrinks back, the text still whole.
+        for _ in range(len(text) - 6):
+            t.keys("BSpace")
+        time.sleep(0.3)
+        assert_(t.nvim("winheight(0)").strip() == "1", "the box did not shrink back")
+
+    # A word that ends exactly at the edge is on the next row already, with the
+    # cursor after it, where its next character leaves it.
+    t.keys("C-u")
+    t.type("FIRST " + "abcdefg " * 15 + "vwxyz" + "abcdefg")
+    for ch in ("", "h"):
+        t.type(ch)
+        time.sleep(0.3)
+        rows = [l.strip() for l in t.tmux("capture-pane", "-p").splitlines()]
+        assert_("vwxyzabcdefg" + ch in rows, "the word is not whole on its own row:\n" + t.screen())
+        x = int(t.tmux("display", "-p", "#{cursor_x}"))
+        assert_(x == 2 + len("vwxyzabcdefg" + ch), "the cursor is not after the word: x=%d" % x)
+        assert_(t.nvim("winheight(0)").strip() == "2", "the box should have two rows")
+    t.keys("BSpace", "BSpace")
+    time.sleep(0.3)
+    assert_(t.nvim("winheight(0)").strip() == "1", "the word should fit on the first row again")
+
+flow_compose_wrap.args = lambda t: ["-new", t.work]
 
 
 def two_accounts(t, d):
