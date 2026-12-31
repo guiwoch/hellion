@@ -39,18 +39,21 @@ M.add("bounce", "content moves one way, then back the other way", function(rec)
 end)
 
 M.add("flicker", "content leaves the screen and comes right back", function(rec)
-  local out, gone = {}, {} -- text -> when it left
+  local out, gone = {}, {} -- text -> when it left, and where it would be by now
   for i = 2, #rec.frames do
     local a, b = rec.frames[i - 1], rec.frames[i]
     local now, before = {}, {}
     for y = 0, b.h - 1 do now[b.lines[y]] = y end
     for y = 0, a.h - 1 do before[a.lines[y]] = y end
+    local by = next(gone) and compare.shift(a, b) or nil
+    if by and by ~= 0 then for _, g in pairs(gone) do g.y = g.y + by end end
     local back = {}
     for y = 0, b.h - 1 do
       local s = b.lines[y]
       local g = gone[s]
       if g and not before[s] then
-        if b.t - g.t <= M.LIMITS.back_ms then back[#back + 1] = { y = y, s = s, g = g } end
+        -- (elsewhere: another row that reads the same)
+        if b.t - g.t <= M.LIMITS.back_ms and math.abs(y - g.y) <= 2 then back[#back + 1] = { y = y, s = s, g = g } end
         gone[s] = nil
       end
     end
@@ -61,7 +64,7 @@ M.add("flicker", "content leaves the screen and comes right back", function(rec)
     end
     for y = 0, a.h - 1 do
       local s = a.lines[y]
-      if compare.telling(s) and not now[s] then gone[s] = { t = b.t, i = i } end
+      if compare.telling(s) and not now[s] then gone[s] = { t = b.t, i = i, y = y + (by or compare.shift(a, b)) } end
     end
   end
   return out

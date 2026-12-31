@@ -25,6 +25,12 @@ T.done({
     T.eq(#found("f2", "flicker", { { 0, A, B, C }, { 50, "", A, B, C }, { 90, A, B, C } }), 0)
     T.eq(#found("f3", "flicker", { { 0, A, B }, { 50, A }, { 900, A, B } }), 0)
   end },
+  { "flicker: not when another row that reads the same comes in", function()
+    T.eq(#found("f4", "flicker", { { 0, A, B, C, D, "echo line of text" }, { 50, B, C, D, "echo line of text", "" }, { 90, B, C, D, "echo line of text", A } }), 0)
+  end },
+  { "flicker: gone while the rest moved", function()
+    T.eq(#found("f5", "flicker", { { 0, A, B, C, D, "" }, { 50, "", A, C, D, "" }, { 90, "", A, B, C, D } }), 1)
+  end },
   { "blank screen between two full ones", function()
     T.eq(#found("k1", "blank", { { 0, A, B, C, D }, { 50 }, { 80, A, B, C, D } }), 1)
     T.eq(#found("k2", "blank", { { 0 }, { 50, A, B, C, D } }), 0)
