@@ -2300,24 +2300,13 @@ function M.attach(S)
     picker.open(S, { title = "Settings", items = items, on_pick = function(fn) vim.schedule(fn) end })
   end
 
-  local function tag_pending_area(sid)
-    local area = vim.env.HELLION_PENDING_AREA
-    if not (sid and sid ~= "" and area and area ~= "") then return end
-    vim.env.HELLION_PENDING_AREA = nil
-    local root = S.root or vim.env.HELLION_ROOT
-    if not root then return end
-    vim.system({ "python3", root .. "/sessions.py", "set", S.acp_label or "claude", sid, "--area", area, "--cwd", cwd })
-  end
-
   -- a new session of the same agent in the same folder (the launcher's new,
   -- and /clear: the agents refuse /clear over ACP)
-  new_session = function(area)
-    vim.env.HELLION_PENDING_AREA = area or ""
+  new_session = function()
     acp.fresh_session(nil)
     acp.request("session/new", { cwd = cwd, mcpServers = {} }, function(serr, sres)
       if serr then return vim.notify("ACP session/new failed: " .. tostring(serr.message), vim.log.levels.ERROR) end
       acp.session_id = sres and sres.sessionId
-      tag_pending_area(acp.session_id)
       apply_session_meta(sres, true)
     end)
   end
@@ -2351,11 +2340,10 @@ function M.attach(S)
           end)
           return
         end
-        if choice.mode == "new" and same_env then return new_session(choice.area) end
+        if choice.mode == "new" and same_env then return new_session() end
         -- Different provider, cwd or account: hand off through hellion.sh's exit-75 reload loop
         local resume = vim.env.HELLION_RESUME
         if resume and resume ~= "" then
-          if choice.area and choice.area ~= "" then vim.env.HELLION_PENDING_AREA = choice.area end
           vim.fn.writefile(accounts.env_lines(choice.account), resume .. ".env")
           vim.fn.writefile({
             choice.provider or "claude",
@@ -2439,7 +2427,6 @@ function M.attach(S)
           acp.request("session/new", { cwd = cwd, mcpServers = {} }, function(serr, sres)
             if serr then return vim.notify("ACP session/new failed: " .. tostring(serr.message), vim.log.levels.ERROR) end
             acp.session_id = sres and sres.sessionId
-            tag_pending_area(acp.session_id)
             apply_session_meta(sres)
           end)
         else
