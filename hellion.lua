@@ -18,6 +18,21 @@ end
 -- the user's config, applied in place whenever it changes (hellion/config.lua)
 require("hellion.config").setup()
 
+-- `hellion -a NAME`: each provider with that account starts on it; none has
+-- it, Hellion stops and hellion.sh prints why.
+local accounts = require("hellion.accounts")
+local want = vim.env.HELLION_ACCOUNT
+if want and want ~= "" then
+  vim.env.HELLION_ACCOUNT = nil
+  if accounts.apply_named(want) == 0 then
+    local resume = vim.env.HELLION_RESUME
+    local msg = "hellion: no provider has an account '" .. want .. "' (try 'default', or NAME for ~/.claude-NAME)"
+    if resume and resume ~= "" then vim.fn.writefile({ msg }, resume .. ".err") end
+    vim.cmd("cquit! 2")
+    return
+  end
+end
+
 -- the launcher's title until a session names it, and Hellion with the
 -- programs around it (lua/hellion/integrations/)
 require("hellion.title").set()
@@ -30,6 +45,7 @@ if vim.env.HELLION_LAUNCH == "1" then
     cwd = vim.env.HELLION_CWD or vim.fn.getcwd(),
     on_open = function(choice)
       vim.env.HELLION_LAUNCH = nil
+      if choice.account then accounts.apply(choice.account) end
       vim.env.HELLION_SESSION_ID = choice.mode == "resume" and (choice.id or "") or ""
       vim.env.HELLION_PENDING_AREA = choice.area or ""
       vim.env.HELLION_ACP_LABEL = choice.provider

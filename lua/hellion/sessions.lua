@@ -5,6 +5,7 @@
 local api = vim.api
 local md = require("hellion.markdown")
 local events = require("hellion.events")
+local accounts = require("hellion.accounts")
 local width = md.width
 
 local NULL_IS_NIL = { luanil = { object = true, array = true } }
@@ -121,7 +122,7 @@ function M.open(opts)
       if not (pr and pr.key == key) then return end
       if pr.warning then
         local wt = "      " .. cut(pr.warning, w - 6)
-        add(wt, { { 6, #wt, "HellionWarn" } }, { kind = "prompt_info" })
+        add(wt, { { 6, #wt, pr.warn_hl or "HellionWarn" } }, { kind = "prompt_info" })
       end
       for i, opt in ipairs(pr.options) do
         local on = i == (pr.sel or 1)
@@ -241,6 +242,7 @@ function M.open(opts)
       for _, k in ipairs({
         { "<CR>", "open / resume session" },
         { "n", "new session (pick provider, folder, area)" },
+        { "A", "open on another account" },
         { "s", "star / pin to top" },
         { "a", "assign or clear area" },
         { "r", "rename session" },
@@ -282,8 +284,9 @@ function M.open(opts)
 
   local function focus_first_choice()
     if not api.nvim_win_is_valid(win) then return end
+    local want = ST.prompt and ST.prompt.sel or 1
     for l, m in pairs(ST.lines_map) do
-      if m and m.kind == "choice" and m.i == 1 then
+      if m and m.kind == "choice" and m.i == want then
         pcall(api.nvim_win_set_cursor, win, { l, 0 })
         return
       end
@@ -305,17 +308,41 @@ function M.open(opts)
     end))
   end
 
-  local function launch_new(provider)
+  -- One choice per account of the provider (hellion.accounts), the current
+  -- one selected; `pick(account)` goes on with it.
+  local function account_options(provider, pick)
+    local opts, sel = {}, 1
+    for i, a in ipairs(accounts.list(provider)) do
+      if a.current then sel = i end
+      local desc = accounts.describe(a)
+      opts[#opts + 1] = {
+        label = ("%-10s %s%s"):format(a.name, desc, a.current and "  · current" or ""),
+        fn = function() pick(a) end,
+      }
+    end
+    return opts, sel
+  end
+
+  local function launch_new(provider, account)
     ST.prompt = nil
     draw()
-    local cwd = vim.fn.input("Folder (" .. provider .. "): ", default_cwd, "dir")
+    local cwd = vim.fn.input("Folder (" .. provider .. (account and (", " .. account.name) or "") .. "): ", default_cwd, "dir")
     if cwd == "" then cwd = default_cwd end
     cwd = vim.fn.fnamemodify(cwd, ":p"):gsub("/$", "")
     if cwd == "" then cwd = "/" end
     local area = vim.fn.input("Area (optional): ", "")
     if on_open then
-      on_open({ mode = "new", provider = provider, cwd = cwd, area = vim.trim(area) })
+      on_open({ mode = "new", provider = provider, cwd = cwd, area = vim.trim(area), account = account })
     end
+  end
+
+  -- a provider with more than one account asks which, first
+  local function new_on(provider)
+    if #accounts.list(provider) < 2 then return launch_new(provider) end
+    local options, sel = account_options(provider, function(a) launch_new(provider, a) end)
+    ST.prompt = { key = "new", warning = "Account (" .. provider .. "):", warn_hl = "HellionDim", sel = sel, options = options }
+    draw()
+    focus_first_choice()
   end
 
   local function open_new_prompt()
@@ -323,23 +350,23 @@ function M.open(opts)
       key = "new",
       sel = 1,
       options = {
-        { label = "claude   (Claude Code via ACP)", fn = function() launch_new("claude") end },
-        { label = "agy      (Antigravity via ACP)", fn = function() launch_new("agy") end },
-        { label = "codex    (Codex via ACP)", fn = function() launch_new("codex") end },
+        { label = "claude   (Claude Code via ACP)", fn = function() new_on("claude") end },
+        { label = "agy      (Antigravity via ACP)", fn = function() new_on("agy") end },
+        { label = "codex    (Codex via ACP)", fn = function() new_on("codex") end },
       },
     }
     draw()
     focus_first_choice()
   end
 
-  local function do_resume(s)
+  local function do_resume(s, account)
     ST.prompt = nil
     if on_open then
-      on_open({ mode = "resume", provider = s.provider, id = s.id, cwd = s.cwd, area = s.area })
+      on_open({ mode = "resume", provider = s.provider, id = s.id, cwd = s.cwd, area = s.area, account = account })
     end
   end
 
-  local function activate_session(s)
+  local function activate_session(s, account)
     local is_cur = current_sid and s.id == current_sid
     local live = ST.live and ST.live[s.id]
     if live and not is_cur then
@@ -352,7 +379,7 @@ function M.open(opts)
             draw()
             live.focus()
           end } } or {}, {
-          { label = "Resume here anyway", fn = function() do_resume(s) end },
+          { label = "Resume here anyway", fn = function() do_resume(s, account) end },
           { label = "Cancel", fn = function() ST.prompt = nil; draw() end },
         }),
       }
@@ -360,7 +387,7 @@ function M.open(opts)
       focus_first_choice()
       return
     end
-    do_resume(s)
+    do_resume(s, account)
   end
 
   local function refresh()
@@ -460,6 +487,18 @@ function M.open(opts)
   end
 
   map("n", open_new_prompt, "New session")
+  map("A", function()
+    local m = here()
+    if not (m and m.kind == "session") then return end
+    local s = m.session
+    if #accounts.list(s.provider) < 2 then
+      return vim.notify("Only one " .. (s.provider or "claude") .. " account found")
+    end
+    local options, sel = account_options(s.provider, function(a) activate_session(s, a) end)
+    ST.prompt = { key = "session:" .. s.provider .. ":" .. s.id, warning = "Open on account:", warn_hl = "HellionDim", sel = sel, options = options }
+    draw()
+    focus_first_choice()
+  end, "Open on another account")
   map("s", function()
     local m = here()
     if not (m and m.kind == "session") then return end
