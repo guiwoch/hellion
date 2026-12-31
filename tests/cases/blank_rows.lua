@@ -68,7 +68,12 @@ end
 T.pass("{ } and yanks match nvim's on empty lines")
 
 vim.o.clipboard = "unnamedplus"
-try(tb, 1, "yj")
+local first_l
+for l, line in ipairs(lines) do
+  if line == "first paragraph" then first_l = l; break end
+end
+T.assert(first_l and first_l > 1, "first paragraph row not found")
+try(tb, first_l - 1, "yj")
 T.assert(vim.deep_equal(board[1], { "", "first paragraph", "" }), "the clipboard got " .. vim.inspect(board[1]))
 T.pass("a plain yank reaches the clipboard without the space")
 T.done()

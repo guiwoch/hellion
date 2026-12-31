@@ -206,12 +206,12 @@ function M.attach(S)
     end
     for _, lim in ipairs({ { "5h", "five_hour" }, { "7d", "seven_day" } }) do
       local l = vim.tbl_get(status, "rate_limits", lim[2])
-      if l and l.used_percentage then
+      if l and l.used_percentage and squeeze < 4 then
         add(("%%#HellionDim#%s %%#%s#%d%%%%%%#HellionDim#%s"):format(lim[1], level(l.used_percentage),
           l.used_percentage, squeeze < 1 and resets(l.resets_at) or ""))
       end
     end
-    if accounts.supports(acct_provider) then
+    if squeeze < 3 and accounts.supports(acct_provider) then
       local acct = accounts.current(acct_provider)
       if accounts.visible(acct) then
         local hl = acct.is_default and "HellionNote" or "HellionHeading"
@@ -234,7 +234,7 @@ function M.attach(S)
     local cols = api.nvim_win_get_width(S.win)
     local line
     for _, try in ipairs({ { true, 70 }, { false, 70 }, { false, 40 }, { false, 20 }, { false, 20, 1 },
-        { false, 0, 1 }, { false, 0, 2 } }) do
+        { false, 0, 1 }, { false, 0, 2 }, { false, 0, 3 }, { false, 0, 4 } }) do
       line = "%#HellionRule#─" .. (S.T and S.T.badge() or "") .. " %#HellionRule#%=" .. info(try[1], try[3])
         .. "%#HellionRule# · %#HellionDim#%l/%L %#HellionRule#──"
       if api.nvim_eval_statusline(line:gsub("%%=", ""), { winid = S.win, maxwidth = 9999 }).width + 2 <= cols then break end

@@ -3,6 +3,7 @@ local api = vim.api
 local md = require("hellion.markdown")
 local tree = require("hellion.tree")
 local anim = require("hellion.anim")
+local header = require("hellion.header")
 local row, wrap, inline, width, clock = md.row, md.wrap, md.inline, md.width, md.clock
 
 local M = {}
@@ -12,6 +13,10 @@ local USER_PRE = { { "▍ ", "HellionUserBar" } }
 local GUIDE = { { "    " .. tree.SOLID .. " ", "HellionGuide" } }
 local GUIDE_WRAP = { { "    " .. tree.SOLID .. "   ", "HellionGuide" } }
 local THOUGHT_GUIDE = { { "  " .. tree.SOLID .. " ", "HellionGuide" } }
+
+-- The least width rows are laid out for. It has to stay below any window worth
+-- reading in: rows wider than theirs wrap, and a message's band falls apart.
+local MIN_WIDTH = 10
 
 local function pre_width(r)
   local n = 0
@@ -44,7 +49,7 @@ function M.text_width(S)
   local info = vim.fn.getwininfo(S.win)[1]
   local w = info.width - info.textoff - 3
   if md.MAX_WIDTH > 0 then w = math.min(md.MAX_WIDTH, w) end
-  return math.max(30, w)
+  return math.max(MIN_WIDTH, w)
 end
 
 function M.tool_is_open(S, item)
@@ -324,7 +329,7 @@ end
 
 local function diff_rows(item, w, limit)
   local rows, shown, more = {}, 0, 0
-  local avail = math.max(20, w - width(GUIDE[1][1]) - 2)
+  local avail = math.max(MIN_WIDTH, w - width(GUIDE[1][1]) - 2)
   for _, f in ipairs(item.diff) do
     if item.name ~= "Edit" and item.name ~= "Write" or #item.diff > 1 then
       local name = vim.fn.fnamemodify(f.file, ":~:.")
@@ -501,7 +506,7 @@ local function render_tool(S, item, w)
     local more = #lines - md.MAX_OUTPUT
     if more > 0 then lines = vim.list_slice(lines, 1, md.MAX_OUTPUT) end
     local bhls = group and {} or (part.lang == "bash" and md.shell_highlights(lines) or md.code_highlights(lines, part.lang))
-    local avail = math.max(20, w - width(GUIDE[1][1]) - 2)
+    local avail = math.max(MIN_WIDTH, w - width(GUIDE[1][1]) - 2)
     for i, line in ipairs(lines) do
       local pieces = md.wrap_code(line, group and { { 0, #line, group } } or (bhls[i] or {}), avail)
       for k, piece in ipairs(pieces) do
@@ -650,7 +655,7 @@ local function turns_of(list)
 end
 
 local function render_panel(p, w)
-  local inner = math.max(20, w - 2)
+  local inner = math.max(MIN_WIDTH, w - 2)
   local foot = p.footer or (p.kind == "usage" and "Esc close" or "j/k move · <CR>/1-9 pick · Esc close")
   local tail = { { (p.subtitle and (p.subtitle .. " · ") or "") .. foot .. " ", "HellionUserTime" } }
   local rows = {
@@ -735,7 +740,7 @@ local function live_rows(S, it, w, pre, base)
   local text = anim.stream.text(it)
   pre = pre or PRE
   base = base or (it.summary and "HellionNote" or nil)
-  local body_w = math.max(20, w - 2)
+  local body_w = math.max(MIN_WIDTH, w - 2)
   local cut, fence, pos = 0, false, 1
   while true do
     local e = text:find("\n", pos, true)
@@ -774,7 +779,7 @@ local function render_thought(S, item, w)
   -- In bottom-bar mode, the bottom status row serves as the "∴ Thinking" footer
   -- while live, and "∵ Thought" caps the top once settled.
   if S.thought_bottom and S.thought_live and item.live and open and not folding then
-    local body_w = math.max(20, w - width(THOUGHT_GUIDE[1][1]))
+    local body_w = math.max(MIN_WIDTH, w - width(THOUGHT_GUIDE[1][1]))
     local body = live_rows(S, item, body_w, THOUGHT_GUIDE, "HellionThought")
     if #body > 0 then return body end
   end
@@ -802,7 +807,7 @@ local function render_thought(S, item, w)
   end
   local rows = { row(head, hls, { pre = PRE }) }
   if not open then return rows end
-  local body_w = math.max(20, w - width(THOUGHT_GUIDE[1][1]))
+  local body_w = math.max(MIN_WIDTH, w - width(THOUGHT_GUIDE[1][1]))
   local body = streaming and live_rows(S, item, body_w, THOUGHT_GUIDE, "HellionThought")
     or md.markdown_rows(item.text, THOUGHT_GUIDE, body_w - 2, "HellionThought", S.diagram_source)
   vim.list_extend(rows, body)
@@ -1006,7 +1011,8 @@ local function build(S)
       "output", "output", nil, nil)
     return rows
   end
-  if S.view then emit(agent_header(S, S.view.it, w), "header", "header", nil, nil) end
+  if S.view then emit(agent_header(S, S.view.it, w), "header", "header", nil, nil)
+  else emit(header.rows(S, w, PRE), "header", "header", nil, nil) end
   local function emit_task(it, t)
     emit(cached(table.concat({ "k", it.id, w }, ":"), function() return render_task(it, w) end), it.id, "task", it, t)
   end

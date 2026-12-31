@@ -16,6 +16,7 @@ local BASE = {
   bg1 = "#1f1f1f", bg2 = "#282828", bg3 = "#453d41", fg = "#e4e4ef", fg2 = "#f5f5f5",
   dim = "#6a6a6a", yellow = "#ffdd33", brown = "#cc8c3c", quartz = "#95a99f",
   niagara = "#96a6c8", teal = "#00cccc", wisteria = "#9e95c7", green = "#73c936", red = "#f43841",
+  shine = "#fff4ba", gold = "#ffd500", shade = "#9f8316", -- (the logo, top to bottom)
 }
 
 local C = BASE
@@ -85,6 +86,7 @@ function M.highlights()
   hl("HellionReplyTagActive", { fg = C.yellow, bold = true })
   hl("HellionUserQuote", { fg = C.quartz, bg = C.bg2, italic = true })
   hl("HellionUserQuoteTag", { fg = C.wisteria, bg = C.bg2, bold = true })
+  require("hellion.logo").highlights(C)
   require("hellion.anim").setup_highlights()
   require("hellion.anim.swap").forget_colors()
   for name, spec in pairs(cfg.highlights) do pcall(hl, name, spec) end

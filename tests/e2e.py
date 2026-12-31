@@ -254,7 +254,7 @@ def flow_tree_cursor(t):
     send(t, "notes please")
     t.keys("Escape")
     t.keys("C-w", "k")
-    t.keys("/work ·", "Enter")
+    t.keys("/▸ work ·", "Enter")
     t.keys("z", "a")
     t.wait("Background task finished.")
     t.keys("j", "j")  # the call, then the blank row before the inline task
