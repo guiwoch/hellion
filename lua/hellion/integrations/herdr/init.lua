@@ -82,6 +82,11 @@ local cur = {} -- what herdr was last told: state, session, provider, title
 -- the last one reported, so every report carries it.
 local function resume_args()
   if not cur.session or cur.session == "" then return {} end
+  -- on another account than the default, resume on that one
+  local acct = require("hellion.accounts").current(cur.provider)
+  if acct and not acct.is_default then
+    return { "--agent-session-id", cur.session, "--", "hellion", "-a", require("hellion.accounts").arg(acct), cur.session }
+  end
   return { "--agent-session-id", cur.session, "--", "hellion", cur.session }
 end
 

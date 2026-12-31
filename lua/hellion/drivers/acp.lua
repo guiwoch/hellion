@@ -6,6 +6,7 @@
 -- events for integrations (hellion.events).
 local api = vim.api
 local picker = require("hellion.picker")
+local accounts = require("hellion.accounts")
 local checkpoints = require("hellion.checkpoints")
 local shell_edits = require("hellion.shell_edits")
 local events = require("hellion.events")
@@ -2135,6 +2136,45 @@ function M.attach(S)
     end
   end
 
+  -- Provider accounts (hellion.accounts): switching restarts Hellion on the
+  -- same session with the agent pointed at the other account.
+  local function acct_provider() return S.acp_label or "claude" end
+
+  local function switch_account(acct)
+    if not acct then return end
+    if acct.current then
+      return vim.notify("Already using account: " .. (accounts.label(acct, false) or acct.name))
+    end
+    if S.effective and S.effective() ~= "idle" then
+      return vim.notify("Switch account: wait for the turn to end, or stop it first", vim.log.levels.WARN)
+    end
+    if S.reload then
+      return S.reload({ account = acct })
+    end
+    vim.notify("Switching account requires launching via hellion", vim.log.levels.WARN)
+  end
+
+  local function pick_account()
+    local list = accounts.list(acct_provider())
+    local items, init = {}, 1
+    for i, a in ipairs(list) do
+      if a.current then init = i end
+      items[#items + 1] = {
+        label = a.name,
+        desc = accounts.describe(a),
+        value = a,
+        current = a.current,
+      }
+    end
+    picker.open(S, {
+      title = "Account (" .. acct_provider() .. ")",
+      items = items,
+      initial = init,
+      empty = "No " .. acct_provider() .. " accounts found",
+      on_pick = switch_account,
+    })
+  end
+
   local function match_option(o, query)
     if not (o and o.options) then return nil end
     local q = query:lower()
@@ -2194,6 +2234,14 @@ function M.attach(S)
       local v = match_option(acp.config.fast, arg)
       if v then return set_config("fast", "Fast mode", v) end
       return false
+    elseif cmd == "account" and accounts.supports(acct_provider()) then
+      if arg == "" then return open(pick_account) end
+      local target = accounts.find(acct_provider(), arg)
+      if not target then
+        vim.notify("Unknown " .. acct_provider() .. " account: " .. arg, vim.log.levels.WARN)
+        return true
+      end
+      return open(function() switch_account(target) end)
     end
     return false
   end
@@ -2220,6 +2268,10 @@ function M.attach(S)
       end
     end
     if acp.quota or acp.usage_cli or (acp.capabilities and acp.capabilities.quota) then add("Usage", "plan limits", show_usage) end
+    if accounts.supports(acct_provider()) then
+      local cur = accounts.current(acct_provider())
+      add("Account", accounts.label(cur, false) or cur.name, pick_account)
+    end
     add("Live thoughts", S.thought_live and "expanded" or "collapsed", function()
       S.thought_live = not S.thought_live
       vim.notify("Live thoughts: " .. (S.thought_live and "expanded" or "collapsed"))
@@ -2282,7 +2334,9 @@ function M.attach(S)
         if api.nvim_win_is_valid(S.win) and api.nvim_buf_is_valid(S.buf) then
           api.nvim_win_set_buf(S.win, S.buf)
         end
-        local same_env = choice.provider == S.acp_label and (choice.cwd or cwd) == cwd
+        local cur_acct = accounts.current(choice.provider)
+        local same_acct = not choice.account or not cur_acct or (choice.account.config_dir or "") == (cur_acct.config_dir or "")
+        local same_env = choice.provider == S.acp_label and (choice.cwd or cwd) == cwd and same_acct
         if choice.mode == "resume" and same_env and choice.id then
           if choice.id == acp.session_id then return S.redraw() end
           local was = acp.session_id
@@ -2298,10 +2352,11 @@ function M.attach(S)
           return
         end
         if choice.mode == "new" and same_env then return new_session(choice.area) end
-        -- Different provider or cwd: hand off through hellion.sh's exit-75 reload loop
+        -- Different provider, cwd or account: hand off through hellion.sh's exit-75 reload loop
         local resume = vim.env.HELLION_RESUME
         if resume and resume ~= "" then
           if choice.area and choice.area ~= "" then vim.env.HELLION_PENDING_AREA = choice.area end
+          vim.fn.writefile(accounts.env_lines(choice.account), resume .. ".env")
           vim.fn.writefile({
             choice.provider or "claude",
             choice.cwd or cwd,

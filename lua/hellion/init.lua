@@ -456,11 +456,13 @@ function M.start(opts)
       end
       return true
     end
-    local function restart(new_session)
+    local function restart(ropts)
+      local new_session = type(ropts) == "boolean" and ropts or (type(ropts) == "table" and ropts.new_session)
+      local next_account = type(ropts) == "table" and ropts.account or nil
       -- an in-process agent runs inside this nvim: restarting mid-turn would
       -- end its turn. What you are typing goes along (S.compose_state).
       if S.driver and S.driver.in_process and S.effective and S.effective() ~= "idle" then
-        return vim.defer_fn(function() restart(new_session) end, 1000)
+        return vim.defer_fn(function() restart(ropts) end, 1000)
       end
       local ok, err = check_syntax()
       if not ok then
@@ -480,10 +482,14 @@ function M.start(opts)
         local st = S.driver.settings_state(S)
         if st then pcall(function() vim.fn.writefile({ vim.json.encode(st) }, resume .. ".settings") end) end
       end
+      -- every restart carries the accounts along: one picked in the launcher
+      -- or by /account is set only in this nvim, not in hellion.sh's shell
+      vim.fn.writefile(require("hellion.accounts").env_lines(next_account), resume .. ".env")
       local sid = S.driver and S.driver.session_id and S.driver.session_id(S)
       vim.fn.writefile({ S.acp_label or "claude", S.cwd or vim.fn.getcwd(), sid or "" }, resume .. ".target")
       vim.cmd("cquit! 75")
     end
+    S.reload = restart
     api.nvim_create_user_command("HellionReload", function() restart() end,
       { desc = "Reload Hellion in place on the current session" })
   end

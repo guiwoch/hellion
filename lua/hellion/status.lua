@@ -1,6 +1,7 @@
 -- Status bar: live activity, session facts (from the driver), and timers.
 local api = vim.api
 local md = require("hellion.markdown")
+local accounts = require("hellion.accounts")
 local width, clock = md.width, md.clock
 
 local M = {}
@@ -26,9 +27,7 @@ local function fit(s, room)
 end
 
 function M.attach(S)
-  -- Claude run with another account (CLAUDE_CONFIG_DIR=~/.claude-<name>) shows <name> on the rule
-  local account = (S.acp_label or "claude") == "claude"
-    and (vim.env.CLAUDE_CONFIG_DIR or ""):match("/%.claude%-([^/]+)/?$") or nil
+  local acct_provider = S.acp_label or "claude"
 
   S.spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
   S.hook = {}
@@ -212,7 +211,21 @@ function M.attach(S)
           l.used_percentage, squeeze < 1 and resets(l.resets_at) or ""))
       end
     end
-    if account then add("%#HellionHeading#" .. account) end
+    if accounts.supports(acct_provider) then
+      local acct = accounts.current(acct_provider)
+      if accounts.visible(acct) then
+        local hl = acct.is_default and "HellionNote" or "HellionHeading"
+        if squeeze >= 1 then
+          add("%#" .. hl .. "#" .. esc(accounts.short(acct)))
+        elseif acct.is_default then
+          add("%#" .. hl .. "#" .. esc(acct.email or acct.name))
+        elseif acct.email then
+          add("%#" .. hl .. "#" .. esc(acct.name) .. " %#HellionDim#(" .. esc(acct.email) .. ")")
+        else
+          add("%#" .. hl .. "#" .. esc(acct.name))
+        end
+      end
+    end
     return table.concat(parts, sep)
   end
 

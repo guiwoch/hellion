@@ -245,6 +245,79 @@ def flow_tree_cursor(t):
 flow_tree_cursor.args = lambda t: ["-new", t.work]
 
 
+def two_accounts(t, d):
+    """~/.claude and ~/.claude-work in the test home; the Claude command logs
+    the CLAUDE_CONFIG_DIR each agent starts with."""
+    os.makedirs(d("home/.claude"), exist_ok=True)
+    os.makedirs(d("home/.claude-work"), exist_ok=True)
+    with open(d("fake/acct_agent.sh"), "w") as f:
+        f.write('echo "$CLAUDE_CONFIG_DIR" >> "%s"\nexec python3 "%s"\n' % (d("fake/acct.log"), d("fake/acp_agent.py")))
+    return {"HELLION_CLAUDE_CMD": "sh " + d("fake/acct_agent.sh")}
+
+
+def acct_starts(t, n, timeout=8):
+    """The CLAUDE_CONFIG_DIR of each agent start, once there are n."""
+    path = os.path.join(t.dir, "fake/acct.log")
+    end = time.time() + timeout
+    while time.time() < end:
+        log = open(path).read().splitlines() if os.path.exists(path) else []
+        if len(log) >= n:
+            return log
+        time.sleep(0.1)
+    raise Fail("timeout waiting for agent start %d, log: %r" % (n, log))
+
+
+def flow_launcher_account(t):
+    """The launcher asks which Claude account for a new session; hot reload
+    keeps it; /account default restarts the agent on the default one."""
+    work_dir = os.path.join(t.dir, "home/.claude-work")
+    t.wait("Earlier work")
+    t.keys("n")
+    t.wait("Claude Code via ACP")
+    t.keys("1")
+    t.wait("Account (claude):")
+    t.keys("2")
+    t.wait("Folder (claude, work)")
+    t.keys("Enter")
+    t.wait("Area (optional)")
+    t.keys("Enter")
+    t.wait("Opus medium")
+    assert_(acct_starts(t, 1)[-1] == work_dir, "agent not started on work: %r" % acct_starts(t, 1))
+    send(t, "hello on work")
+    t.keys("Escape")
+    t.keys(":HellionReload", "Enter")
+    assert_(acct_starts(t, 2)[-1] == work_dir, "hot reload lost the account: %r" % acct_starts(t, 2))
+    t.wait("An earlier answer.")  # the fake agent replays a fixed history
+    t.keys("i")
+    t.type("/account default")
+    t.keys("C-s")
+    assert_(acct_starts(t, 3)[-1] == "", "/account default kept CLAUDE_CONFIG_DIR: %r" % acct_starts(t, 3))
+
+flow_launcher_account.args = lambda t: [t.work]
+flow_launcher_account.env = two_accounts
+
+
+def flow_account_flag(t):
+    """`hellion -a work` starts the agent on ~/.claude-work."""
+    t.wait("Opus medium")
+    assert_(acct_starts(t, 1)[-1] == os.path.join(t.dir, "home/.claude-work"), "-a work ignored")
+
+flow_account_flag.args = lambda t: ["-a", "work", "-new", t.work]
+flow_account_flag.env = two_accounts
+
+
+def flow_account_flag_unknown(t):
+    """`hellion -a NAME` with no such account stops and says so."""
+    end = time.time() + 8
+    while time.time() < end and t.tmux("display", "-p", "#{pane_dead}").strip() != "1":
+        time.sleep(0.1)
+    assert_(t.tmux("display", "-p", "#{pane_dead_status}").strip() == "2", "hellion should exit 2")
+    out = t.tmux("capture-pane", "-p", "-J", "-S", "-")
+    assert_("no provider has an account 'nope'" in out, "no message: %r" % out)
+
+flow_account_flag_unknown.args = lambda t: ["-a", "nope", "-new", t.work]
+
+
 FLOWS = {n[5:]: f for n, f in globals().items() if n.startswith("flow_")}
 
 

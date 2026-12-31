@@ -8,13 +8,37 @@ dir=$(dirname "$(readlink -f "$0")")
 usage() {
   cat <<'EOF'
 Usage:
-  hellion                         Open the session launcher & resumer
-  hellion <session-id|prefix>     Resume a session directly (auto-detects provider & folder)
-  hellion -new [provider] [dir]   Start a new session directly (default: claude in $PWD; 'fake' for local playground)
-  hellion --acp [provider] [dir]  Start ACP directly (or launcher if no provider given)
+  hellion [-a NAME]                         Open the session launcher & resumer
+  hellion [-a NAME] <session-id|prefix>     Resume a session directly (auto-detects provider & folder)
+  hellion [-a NAME] -new [provider] [dir]   Start a new session directly (default: claude in $PWD; 'fake' for local playground)
+  hellion [-a NAME] --acp [provider] [dir]  Start ACP directly (or launcher if no provider given)
+
+Options:
+  -a, --account NAME   Account for providers that have several: 'default', NAME
+                       (e.g. ~/.claude-NAME for Claude), or a config folder
 EOF
   exit 0
 }
+
+# Optional account (-a / --account) before the mode/positional args: Hellion
+# resolves it per provider (hellion.accounts), e.g. 'work' = ~/.claude-work.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -a|--account)
+      if [ $# -lt 2 ]; then
+        echo "hellion: $1 requires an account name" >&2
+        exit 2
+      fi
+      export HELLION_ACCOUNT="$2"
+      shift 2
+      ;;
+    --account=*)
+      export HELLION_ACCOUNT="${1#--account=}"
+      shift
+      ;;
+    *) break ;;
+  esac
+done
 
 # No arguments: the full-screen session launcher.
 mode=${1:---launch}
@@ -85,6 +109,15 @@ if [ "$mode" = --acp ] || [ "$mode" = --launch ] || [ "$mode" = --sessions ]; th
   export HELLION_RESUME=${XDG_RUNTIME_DIR:-/tmp}/hellion/resume.$$
   sid=${HELLION_SESSION_ID:-}
   while :; do
+    # Accounts the viewer hands over (VAR=value; empty unsets): what the
+    # launcher or /account picked lives only in the nvim that exited.
+    if [ -f "$HELLION_RESUME.env" ]; then
+      while IFS='=' read -r k v; do
+        case $k in ''|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
+        if [ -n "$v" ]; then export "$k=$v"; else unset "$k"; fi
+      done < "$HELLION_RESUME.env"
+      rm -f "$HELLION_RESUME.env"
+    fi
     if [ -f "$HELLION_RESUME.target" ]; then
       { IFS= read -r provider; IFS= read -r cwd; IFS= read -r sid || true; } < "$HELLION_RESUME.target"
       rm -f "$HELLION_RESUME.target" "$HELLION_RESUME.sid"
@@ -101,6 +134,11 @@ if [ "$mode" = --acp ] || [ "$mode" = --launch ] || [ "$mode" = --sessions ]; th
     [ "${rc:-0}" -eq 75 ] || break
     rc=0
   done
-  rm -f "$HELLION_RESUME" "$HELLION_RESUME.sid" "$HELLION_RESUME.target" "$HELLION_RESUME.settings"
+  rm -f "$HELLION_RESUME" "$HELLION_RESUME.sid" "$HELLION_RESUME.target" "$HELLION_RESUME.settings" "$HELLION_RESUME.env"
+  if [ -f "$HELLION_RESUME.err" ]; then
+    cat "$HELLION_RESUME.err" >&2
+    rm -f "$HELLION_RESUME.err"
+    exit 2
+  fi
   exit 0
 fi
