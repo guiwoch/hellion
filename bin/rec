@@ -1,0 +1,13 @@
+#!/bin/sh
+# rec: record what a running nvim shows, and ask questions about it.
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+[ "$1" = start ] || exec nvim -l "$here/lua/rec/cli.lua" "$@"
+# nvim dies of ctrl-c whatever a script says, so a recording runs in a process
+# group of its own and is told to finish by a signal nvim has no plans for
+set -m
+nvim -l "$here/lua/rec/cli.lua" "$@" < /dev/null &
+child=$!
+trap 'kill -USR1 $child 2>/dev/null' INT TERM HUP
+wait $child; code=$?
+while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
+exit $code
