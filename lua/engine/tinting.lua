@@ -109,20 +109,21 @@ function T.faded(x, level, from)
   return out
 end
 
--- a row's `over` with its beats as they are now, or nil when it has none
+-- a row's `over` with its beats as they are now, or nil when it has none; and whether any of them will change
 function T.beaten(over, now)
-  local out
+  local out, alive
   for k = 3, #(over or {}), 3 do
     local b = over[k]
     if type(b) == "table" then
       out = out or vim.list_slice(over)
       local beat = motion.beats[b[1]]
       if beat and (motion.on or beat.always) then
+        alive = true
         local hl, text = beat.at(now * motion.speed, over[k - 1], b[2])
         out[k], out[k - 1] = hl or b.rest or "EngineText", text or over[k - 1]
       else out[k] = b.rest or "EngineText" end
     end
   end
-  return out
+  return out, alive
 end
 return T

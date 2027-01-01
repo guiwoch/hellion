@@ -134,17 +134,18 @@ function V:step(by, stop)
 end
 function V:row_of(n) return self.gate:to_window(self.flow:first(n)) + 1 end
 
--- what on screen beats, as one value: another one means it looks different now
+-- what on screen beats, as one value: another one means it looks different now; and whether it goes on
 function V:beats(a, b)
-  local rows, now = {}, {}
+  local rows, now, alive = {}, {}, false
   self.gate:each(a, b, function(f, n, w)
     self.flow:each(f, f + n, function(x, i, r)
       local over = self.flow:laid(x).over[i]
-      local o = tinting.beaten(over, self.now)
+      local o, more = tinting.beaten(over, self.now)
+      alive = alive or more
       if o then rows[#rows + 1] = { w + r - f, w + r - f + 1 } now[#now + 1] = table.concat(o, "\0") end
     end)
   end, function() end)
-  return rows, now
+  return rows, now, alive
 end
 
 -- before anything changes: what is being looked at --------------------------------
@@ -247,11 +248,11 @@ function V:frame(now, budget)
   self:settle(frame)
   local a, b = frame.top - 1, frame.top - 1 + api.nvim_win_get_height(self.win)
   if passing then self:look(a, b) end -- (makes the shades it needs: no time for that while nvim draws)
-  local rows, beat = self:beats(a, b)
+  local rows, beat, alive = self:beats(a, b)
   if not vim.deep_equal(beat, self.beat) then vim.list_extend(redraw, rows) end
   self.beat = beat
   self.painter:paint(frame)
-  return frame, not done, (moving or passing) and 0 or #beat > 0 and BEAT or nil
+  return frame, not done, (moving or passing) and 0 or alive and BEAT or nil
 end
 
 return V

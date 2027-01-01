@@ -227,6 +227,10 @@ T.done({
     d:apply({ line("EngineFaint", { "dot" }), { set = "b", kind = "line", text = "b" } }, "come") frame(d)
     T.eq(screen(v)[2], "b") a = fn.screenattr(1, 1)
     frame(d, 100) T.eq(fn.screenattr(1, 1), a)
+    m.beats.clock.always = nil d:apply({ { set = "b", text = "c" } }) frame(d)
+    clock = clock + 16 local _, more = d:frame(clock) assert(not more, "nothing moves, and yet it draws on")
+    d:apply({ { set = "b", kind = "line", light = true, parts = { { "said, no text", "EngineText" } } } }) frame(d)
+    T.eq({ screen(v)[2], api.nvim_buf_get_lines(v.buf, 1, 2, true)[1]:find("said") }, { "said, no text" })
     m.on, m.tints.done, m.beats.dot, m.beats.clock = true, nil, nil, nil
   end },
   { "what is copied: a line of many rows is one, empty rows are empty, signs in the margin are not there", function()

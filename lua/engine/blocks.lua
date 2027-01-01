@@ -34,6 +34,7 @@ end
 --   parts   { { text, highlight, cut = true, fill = true, least = n } }, or text with hl. The part with `cut` gives
 --           way when it is tight (and goes when fewer than `least` cells are left); `fill` repeats to the edge
 --           `beat` = { name, argument }: that part is drawn by time (motion.beats)
+--   light   true: nothing of it is text: the cursor finds an empty row, and nothing is copied
 --   after   { text, highlight, beat }: drawn after the row, no part of it
 --   right   text, or parts, at the right edge; the first to leave when it is tight
 --   band    { highlight, from }: behind the row from byte `from` to the edge
@@ -53,11 +54,13 @@ B.kinds.line = function(data, text, width, indent)
     local s = p[1]:gsub("\n", " ")
     if p.cut then s = room >= (p.least or 1) and B.fit(s, room) or "" elseif p.fill then s = s:rep(math.max(3, room)) end
     if s ~= "" then
-      if p.beat then over = vim.list_extend(over or {}, { indent + W.width(row), s, { p.beat[1], p.beat[2], rest = p[2] } }) end
+      if data.light then over = vim.list_extend(over or {}, { indent + W.width(row), s, p.beat and { p.beat[1], p.beat[2], rest = p[2] } or p[2] })
+      elseif p.beat then over = vim.list_extend(over or {}, { indent + W.width(row), s, { p.beat[1], p.beat[2], rest = p[2] } }) end
       vim.list_extend(spans, { #row, #row + #s, p[2] })
       row = row .. s
     end
   end
+  if data.light then return { "" }, { {} }, over and { over } end
   if data.band then spans[2] = #row end
   local a = data.after
   if a and indent + W.width(row) + W.width(a[1]) <= edge then
