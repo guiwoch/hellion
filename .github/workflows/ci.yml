@@ -2,15 +2,37 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "assets/**"
+      - "LICENSE"
+      - "cliff.toml"
   push:
     branches: [master]
+    paths-ignore:
+      - "**.md"
+      - "assets/**"
+      - "LICENSE"
+      - "cliff.toml"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        nvim: ["v0.12.7", "stable"]
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version sync
+        run: |
+          ver=$(tr -d '[:space:]' < VERSION)
+          lua_ver=$(sed -n 's/^local BASE = "\([^"]*\)"/\1/p' lua/hellion/version.lua)
+          cargo_ver=$(sed -n 's/^version = "\([^"]*\)"/\1/p' daemon/Cargo.toml | head -n 1)
+          test "$ver" = "$lua_ver" && test "$ver" = "$cargo_ver"
+          echo "ok version $ver"
+
+  daemon:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,11 +45,70 @@ jobs:
         with:
           workspaces: daemon
 
+      - name: Test and build helliond
+        run: |
+          cargo test --manifest-path daemon/Cargo.toml
+          cargo build --release --manifest-path daemon/Cargo.toml
+
+      - name: Upload helliond binary for client jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: helliond-linux
+          path: daemon/target/release/helliond
+          retention-days: 1
+
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: ["v0.12.7", "stable"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Install Neovim (${{ matrix.nvim }})
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
           version: ${{ matrix.nvim }}
+      - name: Run engine tests
+        run: engine/tests/run.sh
 
-      - name: Run full check suite
-        run: ./scripts/check.sh
+  rec:
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: ["v0.12.7", "stable"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Neovim (${{ matrix.nvim }})
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - name: Run rec tests
+        run: rec/tests/run.sh
+
+  client:
+    needs: daemon
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: ["v0.12.7", "stable"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Neovim (${{ matrix.nvim }})
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - name: Download helliond binary
+        uses: actions/download-artifact@v4
+        with:
+          name: helliond-linux
+          path: daemon/target/release
+      - name: Make helliond executable
+        run: chmod +x daemon/target/release/helliond
+      - name: Run client UI & E2E tests
+        run: tests/ui.sh
