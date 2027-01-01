@@ -1,4 +1,4 @@
--- Every state and movement of a conversation, played by a script instead of an agent:  hellion-next --gallery
+-- Every state and movement of a conversation, played by a script instead of an agent:  hellion --gallery
 -- A scene is a function(play): play.items, play:show(more, act), play:wait(ms), play:write(item, text), play:press(node). It is played until another key.
 local motion = require("hellion.ui.motion")
 local MODEL = { name = "Opus", effort = "High" }

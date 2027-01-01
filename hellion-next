@@ -1,4 +1,0 @@
-#!/bin/sh
-# Compatibility shim forwarding to bin/hellion.
-here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-exec "$here/bin/hellion" "$@"
