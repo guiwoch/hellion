@@ -114,8 +114,8 @@ end
 
 -- what one does ---------------------------------------------------------------------
 
-A.keys = { ["<leader>ai"] = "stop", ["<leader>ab"] = "background", ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "settings", ["<leader>al"] = "sessions", x = "rewind", ["<leader>at"] = "tasks" }
-A.says = { stop = "Interrupt the agent", background = "Send running work to the background", model = "Model", mode = "Permission mode", settings = "Settings", sessions = "Sessions", rewind = "Rewind to before this message", tasks = "What runs beside the conversation" }
+A.keys = { ["<leader>ai"] = "stop", ["<leader>ab"] = "background", ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "settings", ["<leader>al"] = "sessions", x = "rewind", ["<leader>at"] = "tasks", ["<leader>ap"] = "peek" }
+A.says = { stop = "Interrupt the agent", background = "Send running work to the background", model = "Model", mode = "Permission mode", settings = "Settings", sessions = "Sessions", rewind = "Rewind to before this message", tasks = "What runs beside the conversation", peek = "Open the images of this message" }
 
 function A:ask(what, x, done) self.link:ask(what, vim.tbl_extend("force", { session = self.id }, x or {}), done) end
 
@@ -265,6 +265,14 @@ function DO.stop(a) a:ask("turn.stop") end
 function DO.background(a) a:ask("turn.background") end
 function DO.sessions(a) a:sessions() end
 function DO.rewind(a, it) a:rewind(it) end
+function DO.peek(a, it) -- (in the system's viewer; from the box: its own)
+  local files = it and it.images or vim.api.nvim_get_current_win() == a.screen.box.win and vim.tbl_values(a.screen.box.images) or {}
+  if #files == 0 then return vim.notify("No images here") end
+  for _, f in ipairs(files) do
+    local _, no = vim.ui.open(f)
+    if no then vim.notify(no, vim.log.levels.WARN) end
+  end
+end
 function DO.tasks(a) a.beside:toggle() end
 function DO.list(a) if not a.beside.id then return false end a.beside:list() end -- ("-" in a task)
 function DO.open(a, it) a.beside:look(it.agent or it.shell) end
