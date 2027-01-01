@@ -211,6 +211,25 @@ function R:items(task)
       out[#out + 1] = x
     end
   end
+  if task and #out == 0 then -- (nothing of its own came: what it was asked)
+    for _, t in ipairs(self:tasks()) do if t.id == task and t.prompt then out[1] = { kind = "user", id = task .. ":prompt", ts = "", text = t.prompt, own = true } end end
+  end
+  return out
+end
+
+-- What runs beside the conversation, as ui/tasks.lua wants it
+function R:tasks()
+  local T, calls, out = self.things, {}, {}
+  for e in T:each("entry") do if e.runs and e.kind == "tool" then calls[e.runs] = e end end
+  for t in T:each("task") do
+    if t.kind ~= "turn" then
+      local i = calls[t.id] and type(calls[t.id].input) == "table" and calls[t.id].input or {}
+      local command = i.command or i.CommandLine
+      out[#out + 1] = { id = t.id, kind = t.kind == "agent" and "agent" or "shell", title = one_line(t.title or i.description or command or t.id), state = t.state, done = t.state ~= "running", bad = t.state == "failed" or t.state == "stopped" and t.kind ~= "agent",
+        start = t.started and math.floor(t.started / 1000), ended = t.ended and math.floor(t.ended / 1000), tools = t.tools, tokens = t.tokens, now = t.now and one_line(t.now), last = t["end"] or t.state, file = t.file,
+        type = i.subagent_type, model = i.model, command = command and tostring(command), prompt = i.prompt }
+    end
+  end
   return out
 end
 

@@ -8,11 +8,11 @@ local W = {}
 W.__index = W
 
 local KEYS = { ["<CR>"] = "enter", za = "toggle", h = "out", l = "back", zm = "work", zr = "work_open", zM = "turns", zR = "open", zX = "reset",
-  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy", ["<Esc>"] = "close" }
+  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy", ["<Esc>"] = "close", ["-"] = "list" }
 
 local SAYS = { enter = "Open or close this; choose", toggle = "Open or close this", out = "Out, to what this is in", back = "Back in", work = "Close all work", work_open = "Open all work", turns = "Close all turns",
   open = "Open everything", reset = "As it was at first", ["next message"] = "Next message of yours", ["last message"] = "Message of yours before", ["next call"] = "Next call", ["last call"] = "Call before",
-  copy = "Copy what is under the cursor", close = "Close the list", write = "Write to the agent" }
+  copy = "Copy what is under the cursor", close = "Close the list", list = "From a task: the list of them", write = "Write to the agent" }
 
 -- opts: win, items, label, model, cwd, working, and more of what conversation.lua describes;
 -- on(what, …): "answer" (item, picks), "write" (item, question), "open" (item: what an agent or a shell did), or a key's own action; keys: more keys; says: { action = what it does }
@@ -31,9 +31,27 @@ end
 -- another conversation in the same window: nothing of the one before stays
 function W:fresh(x)
   self:panel(nil)
+  self.state.view, self.left = nil, nil
   for _, k in ipairs({ "open", "closed", "quotes", "picks" }) do self.state[k] = {} end
   self.state.sending, self.state.status, self.state.model = nil, nil, nil
   self:show(vim.tbl_extend("force", { items = {}, working = false }, x or {}), "at once")
+end
+
+-- a task in the conversation's place (view: see tasks.lua), or nil: the conversation again, as it was left
+function W:look(view, items)
+  local s = self.state
+  if s.panel then self:panel(nil) end
+  if view and not self.left then
+    local n, i = self.view:here()
+    self.left = { open = s.open, closed = s.closed, quotes = s.quotes, id = n and n.id, row = i, last = vim.api.nvim_win_get_cursor(self.view.win)[1] == vim.api.nvim_buf_line_count(self.view.buf) }
+  end
+  local left = self.left
+  for _, k in ipairs({ "open", "closed", "quotes" }) do s[k] = not view and left and left[k] or {} end
+  if not view then self.left = nil end
+  s.view = view
+  self:show({ items = items }, "at once")
+  if view and view.kind == "shell" or not view and (not left or left.last) then self.doc:to_end(self.view)
+  else self.doc:go(self.view, view and "view1" or left.id, not view and left.row or 1) end
 end
 
 -- act: "toggle" when somebody opened or closed something, "at once" when nothing is to move
@@ -49,6 +67,7 @@ function W:tick()
   local since = self.state.status and self.state.status.since
   if not since or self.state.now == os.time() then return end
   self.state.now = os.time()
+  if self.state.view then return self:draw() end
   local node = status.describe(self.state)
   self.doc:apply({ node })
   for i = #self.nodes, 1, -1 do if self.nodes[i].set == "status" then self.nodes[i] = vim.deepcopy(node) break end end

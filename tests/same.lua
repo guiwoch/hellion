@@ -10,6 +10,7 @@
 --   a changed line that just fills its row has no band beyond the edge (today's adds one cell)
 --   the row of what the agent does is cut when too narrow (today's runs out of the window): not tried here
 --   tools used equally often are listed as they came (today's in no set order)
+--   the same in a shell's command and output: short here
 local root = vim.fn.getcwd()
 vim.opt.rtp:prepend(root)
 package.path = (vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine") .. "/lua/?.lua;" .. (vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine") .. "/lua/?/init.lua;" .. package.path
@@ -123,6 +124,11 @@ local function compare(name, cols, state)
     if x.state == "answering" then S.ASK.typing = { item = state.items[#state.items], q = 1 } end
     if x.speed then S.speed_text = function() return x.speed end end
   end
+  local v = state.view
+  if v then
+    S.view = { body = v.body, it = { id = v.id, kind = v.kind, description = v.title, type = v.type, model = v.model, tools = v.tools, tokens = v.tokens, start = v.start, done = v.done, ["end"] = v.ended, now = v.now, command = v.command, exit = v.last, status = v.state } }
+    S.saved = { items = state.items }
+  end
   local p = state.panel
   if p and p.into then
     local files, never = {}, #p.items
@@ -219,6 +225,11 @@ end
 rewinding("rewind, files", 110, "u1", 2, { { path = "lua/a_b_c.lua", ["do"] = "restore" }, { path = "new.lua", ["do"] = "delete" }, { path = "~/x.bin", ["do"] = "skip", why = "too large" } })
 rewinding("rewind, no files", 90, "u2", 1, {})
 rewinding("rewind, finding", 90, "u2", nil, {})
+local function viewing(name, cols, view, items) CASES[#CASES + 1] = { name, cols, { view = vim.tbl_extend("force", { id = "t1", start = NOW - 75, state = "running" }, view), items = items, now = NOW } } end
+viewing("an agent at work", 100, { kind = "agent", title = "look for the leak", type = "Explore", model = "haiku", tools = 3, tokens = 45200, now = "Read · a.lua" }, { ITEMS[1], ITEMS[3], ITEMS[4], ITEMS[5] })
+viewing("an agent that is done", 70, { kind = "agent", title = "look", type = "Explore", tools = 1, done = true, ended = NOW, state = "done" }, { item("text", "r1", { text = ANSWER }) })
+viewing("a shell", 90, { kind = "shell", title = "build it all", command = "make all && " .. ("echo done "):rep(5), body = "one\n  two\n" .. ("wide "):rep(9) .. "\nlast" }, {})
+viewing("a shell that failed", 90, { kind = "shell", title = "build it all", command = "make", done = true, bad = true, ended = NOW, last = "exit 2", state = "failed", body = "" }, {})
 local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
 if path then -- a real one: folded and open
   ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)

@@ -2,7 +2,7 @@
 -- "send" (message) -> true when taken, "answer" (item, picks), "open" (item), "changed" (the draft), and keys of opts.keys.
 -- What happens comes in by s:show (see window.lua) and s:facts (see bar.lua).
 local window, box, bar = require("hellion.ui.window"), require("hellion.ui.box"), require("hellion.ui.bar")
-local blocks = require("engine").blocks
+local blocks, motion = require("engine").blocks, require("hellion.ui.motion")
 local api = vim.api
 local S = {}
 S.__index = S
@@ -61,6 +61,7 @@ function S:show(x, act)
 end
 function S:panel(p) self.talk:panel(p) end -- (see panel.lua)
 function S:repanel(x) self.talk:repanel(x) end
+function S:look(view, items) self.talk:look(view, items) end -- (a task instead of the conversation)
 -- for another session
 function S:fresh(x)
   self.box:unask()
@@ -75,15 +76,23 @@ function S:to_end() self.talk.doc:to_end(self.talk.view) end
 function S:facts(x)
   self.known = vim.tbl_extend("force", self.known, x or {})
   self:line()
+  local busy = (self.known.agents or 0) + (self.known.shells or 0) > 0
+  if busy and not self.turning then
+    self.turning = vim.uv.new_timer()
+    self.turning:start(0, motion.SPIN, vim.schedule_wrap(function() if self.turning then self:line() end end))
+  elseif not busy then self:rest() end
 end
+function S:rest() if self.turning then self.turning:stop() self.turning:close() self.turning = nil end end
 function S:line()
   if not api.nvim_win_is_valid(self.win) then return end
   local at = ("%d/%d"):format(api.nvim_win_get_cursor(self.win)[1], api.nvim_buf_line_count(api.nvim_win_get_buf(self.win)))
+  self.known.sign = motion.spinner(vim.uv.now())
   local l = bar.line(self.known, api.nvim_win_get_width(self.win), at, os.time(), blocks.width)
   if l ~= self.drawn then self.drawn = l vim.wo[self.win].statusline = l end
 end
 
 function S:close()
+  self:rest()
   self.talk:close() self.box:close()
   api.nvim_del_augroup_by_id(self.group)
 end

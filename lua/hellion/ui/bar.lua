@@ -1,6 +1,6 @@
 -- The line between a conversation and the box: facts about the session. Plain data in, a 'statusline' out.
 -- facts: { name, folder, branch, model, effort, fast, context = percent, limits = { { "5h", percent, resets }, … },
---   account = { name, short, email, usual }, agents, shells = how many run beside it }; width(text) -> cells; at = "12/345"; now
+--   account = { name, short, email, usual }, agents, shells = how many run beside it, sign = the one that turns meanwhile }; width(text) -> cells; at = "12/345"; now
 local M = {}
 
 local function level(p) return p >= 80 and "HellionToolError" or p >= 50 and "HellionHeading" or "HellionDim" end
@@ -41,7 +41,7 @@ end
 local function beside(f)
   local t = {}
   for _, x in ipairs({ { f.agents or 0, "agent" }, { f.shells or 0, "shell" } }) do if x[1] > 0 then t[#t + 1] = x[1] .. " " .. x[2] .. (x[1] == 1 and "" or "s") end end
-  return #t > 0 and { " " .. table.concat(t, " · ") .. " ", "HellionShell", "<leader>at ", "HellionDim" } or {}
+  return #t > 0 and { " " .. (f.sign and f.sign .. " " or "") .. table.concat(t, " · ") .. " ", "HellionShell", "<leader>at ", "HellionDim" } or {}
 end
 
 function M.line(f, cols, at, now, width)

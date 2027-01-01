@@ -12,6 +12,7 @@ function A.open(opts)
   a.reading = reading.new(a.things)
   a.screen = require("hellion.ui.screen").new({ label = opts.provider, cwd = a.folder, clip = require("hellion.clipboard"), keys = A.keys, says = A.says,
     commands = function() return a.commands or {} end, on = function(what, ...) return a:on(what, ...) end })
+  a.beside = require("hellion.beside").new(a)
   a.link = link.new({ command = opts.daemon, env = opts.env, news = function(x) a:news(x) end, up = function() a:up() end,
     down = function(why) a.screen:show({ status = { state = "error", error = why } }) end })
   return a
@@ -85,11 +86,14 @@ function A:draw(act)
   local commands = picks.commands(self:known())
   if not vim.deep_equal(commands, self.commands) then self.commands = commands self.screen.box:recount() end
   local model = self.reading:model()
-  self.screen:show({ items = items, label = s.provider, cwd = s.folder, model = model, working = s.state == "working",
+  local was, view = self.beside.id, self.beside:view()
+  if was and not view then self.screen:look(nil, items) end -- (it is gone)
+  self.screen:show({ items = view and self.reading:items(view.id) or items, view = view or false, label = s.provider, cwd = s.folder, model = model, working = view and not view.done or not view and s.state == "working",
     status = self.reading:status(items, self.speed:text(vim.uv.now())) }, act)
   self.screen:facts(vim.tbl_extend("force", self.reading:facts(), { branch = self:branch(s.folder), account = s.provider and provider.who(s.provider, s.env) }))
   if self.back and s.state ~= "idle" and not self.going_back then self.screen:panel(nil) end
   self:relist()
+  self.beside:show()
 end
 -- the session's facts, and the accounts its agent could run on
 function A:known()
@@ -110,8 +114,8 @@ end
 
 -- what one does ---------------------------------------------------------------------
 
-A.keys = { ["<leader>ai"] = "stop", ["<leader>ab"] = "background", ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "settings", ["<leader>al"] = "sessions", x = "rewind" }
-A.says = { stop = "Interrupt the agent", background = "Send running work to the background", model = "Model", mode = "Permission mode", settings = "Settings", sessions = "Sessions", rewind = "Rewind to before this message" }
+A.keys = { ["<leader>ai"] = "stop", ["<leader>ab"] = "background", ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "settings", ["<leader>al"] = "sessions", x = "rewind", ["<leader>at"] = "tasks" }
+A.says = { stop = "Interrupt the agent", background = "Send running work to the background", model = "Model", mode = "Permission mode", settings = "Settings", sessions = "Sessions", rewind = "Rewind to before this message", tasks = "What runs beside the conversation" }
 
 function A:ask(what, x, done) self.link:ask(what, vim.tbl_extend("force", { session = self.id }, x or {}), done) end
 
@@ -119,6 +123,7 @@ function A:ask(what, x, done) self.link:ask(what, vim.tbl_extend("force", { sess
 function A:list(name, what)
   local p, no = picks[name](self:known(), what, os.time())
   if not p then return vim.notify(no) end
+  self.beside:look(nil)
   p.pick = function(i) self:act(p.items[i].act) end
   p.step = p.side and function(by) local act = picks.beside(self.things:get("session") or {}, by) if act then self:act(act) end end
   p.closed = function() if self.shown and self.shown.panel == p then self.shown = nil end end
@@ -159,6 +164,7 @@ end
 -- to before a message: first what it would do, then what one picks (see rewind.lua)
 function A:rewind(it)
   if self.back then return self.screen:panel(nil) end
+  if self.beside.id then return vim.notify("Rewind: only available in the conversation itself") end
   if not it or it.kind ~= "user" then return vim.notify("Rewind: no message under the cursor") end
   if it.own then return vim.notify("Rewind: this command was not sent to the agent") end
   if (self.things:get("session") or {}).state ~= "idle" then return vim.notify("Rewind: not available while the agent is working") end
@@ -213,6 +219,7 @@ function A:switch(x)
   self.things, self.speed = things.new(), speed.new()
   self.reading = reading.new(self.things)
   self.asked_branch, self.its_branch, self.going_back = nil, nil, false
+  self.beside:leave()
   self.screen:fresh({ label = x.provider, cwd = self.folder })
   self:up()
 end
@@ -238,6 +245,7 @@ function DO.send(a, message)
   if act then vim.schedule(function() a:act(act) end) return true end -- (once the box is empty and left)
   local id = a.id
   if a.back then a.screen:panel(nil) end
+  a.beside:look(nil)
   a:ask(own and "shell.run" or "message.send", own and { command = own } or { parts = reading.parts(message) }, function(_, no)
     if no then
       vim.notify(no, vim.log.levels.WARN)
@@ -257,6 +265,9 @@ function DO.stop(a) a:ask("turn.stop") end
 function DO.background(a) a:ask("turn.background") end
 function DO.sessions(a) a:sessions() end
 function DO.rewind(a, it) a:rewind(it) end
+function DO.tasks(a) a.beside:toggle() end
+function DO.list(a) if not a.beside.id then return false end a.beside:list() end -- ("-" in a task)
+function DO.open(a, it) a.beside:look(it.agent or it.shell) end
 for _, name in ipairs({ "model", "mode", "settings" }) do DO[name] = function(a) a:list(name) end end
 function DO.changed(a)
   if a.saving then return end
@@ -268,6 +279,6 @@ function DO.changed(a)
 end
 
 function A:on(what, ...) if DO[what] then return DO[what](self, ...) end end
-function A:close() self.link:close() self.screen:close() end
+function A:close() self.beside:close() self.link:close() self.screen:close() end
 
 return A

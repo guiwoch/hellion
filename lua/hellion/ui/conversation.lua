@@ -2,10 +2,12 @@
 -- no window, no state of its own.
 --
 -- describe{ items, open = { [id] = true }, closed = { [turn] = true }, quotes = { [id] = { [n] = true } },
---   picks = { [id] = see ask.lua }, sending = id, status, now = see status.lua, label, model, cwd, working = the agent is at it } -> { node, … }, each before what is under it
+--   picks = { [id] = see ask.lua }, sending = id, status, now = see status.lua, label, model, cwd, working = the agent is at it,
+--   view = a task that is looked at instead, see tasks.lua } -> { node, … }, each before what is under it
 local look, turns_of = require("hellion.ui.look"), require("hellion.ui.turns")
 require("hellion.ui.header")
 local ask, status, panel = require("hellion.ui.ask"), require("hellion.ui.status"), require("hellion.ui.panel")
+local tasks = require("hellion.ui.tasks")
 local M = { PEEK = 3 } -- (how many of the newest calls a folded block shows)
 local IN, TEXT, BAND = look.IN, look.TEXT, look.BAND
 
@@ -180,7 +182,8 @@ function M.describe(s)
       put(id, x)
     end, s)
   end
-  put("header", { kind = "hellion.header", indent = IN, label = s.label, model = s.model, cwd = s.cwd })
+  if s.view then tasks.head(s, put) -- (a task's own: nothing under it but what it did)
+  else put("header", { kind = "hellion.header", indent = IN, label = s.label, model = s.model, cwd = s.cwd }) end
   gap("header")
   local unfinished = status.compacting(s)
   for _, t in ipairs(turns_of(s.items)) do
@@ -209,6 +212,7 @@ function M.describe(s)
     end
   end
   for _, it in ipairs(s.items) do if it.kind == "pending" then one(it) end end
+  if s.view then return out end
   out[#out + 1] = panel.describe(s)
   out[#out + 1] = status.describe(s)
   return out

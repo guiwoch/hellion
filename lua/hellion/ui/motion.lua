@@ -51,7 +51,9 @@ motion.beats["hellion.thought"] = { at = function(now)
   return at("Breath", motion.eases.breath(p)), p >= 0.25 and p < 0.75 and "∵" or "∴"
 end }
 local DOTS = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
-motion.beats["hellion.spinner"] = { at = function(now) return nil, DOTS[math.floor(now / SPIN) % #DOTS + 1] end }
+M.SPIN = SPIN
+function M.spinner(now) return DOTS[math.floor(now / SPIN) % #DOTS + 1] end
+motion.beats["hellion.spinner"] = { at = function(now) return nil, M.spinner(now) end }
 
 -- "snappy" is how it is above; the others differ from it. ms: of moves and tints, by name
 M.presets = {
