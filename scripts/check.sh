@@ -1,6 +1,6 @@
 #!/bin/sh
 # Full verification gate for the Hellion monorepo:
-# version sync + daemon + engine + rec + client UI/E2E suites.
+# version sync + parallel(daemon, engine, rec) -> client UI/E2E suite.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -15,17 +15,52 @@ if [ "$ver" != "$lua_ver" ] || [ "$ver" != "$cargo_ver" ]; then
 fi
 echo "ok   version $ver"
 
-echo "==> daemon: cargo test + release build"
-cargo test --manifest-path daemon/Cargo.toml
-cargo build --release --manifest-path daemon/Cargo.toml
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 
-echo "==> engine: tests/run.sh"
-engine/tests/run.sh
+run_step() {
+  name=$1; shift
+  if "$@" > "$tmp/$name.log" 2>&1; then
+    echo 0 > "$tmp/$name.rc"
+  else
+    echo $? > "$tmp/$name.rc"
+  fi
+}
 
-echo "==> rec: tests/run.sh"
-rec/tests/run.sh
+# Run independent layers in parallel: daemon (test + release build), engine, and rec.
+run_step daemon sh -c 'cargo test --manifest-path daemon/Cargo.toml && cargo build --release --manifest-path daemon/Cargo.toml' &
+pid_daemon=$!
+run_step engine engine/tests/run.sh &
+pid_engine=$!
+run_step rec rec/tests/run.sh &
+pid_rec=$!
 
-echo "==> client: tests/ui.sh"
-tests/ui.sh
+# Start client suite as soon as daemon finishes building helliond (while engine/rec finish in parallel).
+wait "$pid_daemon"
+daemon_rc=$(cat "$tmp/daemon.rc")
+if [ "$daemon_rc" = 0 ]; then
+  run_step client tests/ui.sh &
+  pid_client=$!
+else
+  echo "skipped (daemon failed)" > "$tmp/client.log"
+  echo 1 > "$tmp/client.rc"
+  pid_client=""
+fi
 
+wait "$pid_engine"
+wait "$pid_rec"
+[ -n "$pid_client" ] && wait "$pid_client"
+
+bad=0
+for name in daemon engine rec client; do
+  rc=$(cat "$tmp/$name.rc")
+  echo "==> $name (exit $rc)"
+  cat "$tmp/$name.log"
+  [ "$rc" = 0 ] || bad=1
+done
+
+if [ "$bad" -ne 0 ]; then
+  echo "CHECKS FAILED" >&2
+  exit 1
+fi
 echo "ALL CHECKS PASSED (v$ver)"
