@@ -72,8 +72,16 @@ local function recolour_fence(L)
 end
 
 local function cells(s)
-  local out = {}
-  for c in (s:gsub("^%s*|", ""):gsub("|%s*$", "") .. "|"):gmatch("(.-)|") do out[#out + 1] = vim.trim(c) end
+  local inner = s:gsub("^%s*|", ""):gsub("|%s*$", "")
+  local out, cur, code_on, i, n = {}, {}, false, 1, #inner
+  while i <= n do
+    local c = sub(inner, i, i)
+    if c == "\\" and i < n and sub(inner, i + 1, i + 1) == "|" then cur[#cur + 1] = "|" i = i + 2
+    elseif c == "`" then code_on = not code_on cur[#cur + 1] = c i = i + 1
+    elseif c == "|" and not code_on then out[#out + 1] = vim.trim(table.concat(cur)) cur = {} i = i + 1
+    else cur[#cur + 1] = c i = i + 1 end
+  end
+  out[#out + 1] = vim.trim(table.concat(cur))
   return out
 end
 
@@ -100,7 +108,8 @@ local function table_rows(L, lines)
   for c = 1, cols do order[c] = c end
   table.sort(order, function(a, b) if nat[a] ~= nat[b] then return nat[a] < nat[b] end return a < b end)
   for i, c in ipairs(order) do
-    widths[c] = math.max(math.min(nat[c], math.floor(left / (cols - i + 1))), math.min(nat[c], 6))
+    local share = math.max(1, math.floor(left / (cols - i + 1)))
+    widths[c] = math.min(nat[c], math.max(share, math.min(6, share)))
     left = left - widths[c]
   end
   local tall = false
@@ -110,8 +119,8 @@ local function table_rows(L, lines)
       if r > 1 and #row[c][3] > 2 then tall = true end
     end
   end
-  local rule = {}
-  for c = 1, cols do rule[c] = signs.rule:rep(widths[c]) end
+  local rule, rw = {}, math.max(1, W.width(signs.rule))
+  for c = 1, cols do rule[c] = signs.rule:rep(math.max(1, math.floor(widths[c] / rw))) end
   rule = table.concat(rule, signs.cross)
   for r, row in ipairs(grid) do
     local height = 1
@@ -130,7 +139,12 @@ local function table_rows(L, lines)
           text = text .. signs.column
         end
       end
-      push(L, (text:gsub("%s+$", "")), spans)
+      local trimmed = (text:gsub("%s+$", ""))
+      for i = #spans - 2, 1, -3 do
+        if spans[i] >= #trimmed then table.remove(spans, i + 2) table.remove(spans, i + 1) table.remove(spans, i)
+        elseif spans[i + 1] > #trimmed then spans[i + 1] = #trimmed end
+      end
+      push(L, trimmed, spans)
     end
     if r == 1 or tall and r < #grid then push(L, rule, { 0, #rule, L.style.line }) end
   end
@@ -149,9 +163,10 @@ local function close(L) -- the paragraph or table still open
 end
 
 local function line(L, s)
+  s = s:gsub("\r$", "")
   local f = L.fence
   if f then
-    if find(s, "^%s*" .. f.mark) then
+    if find(s, "^%s*" .. f.mark .. "+%s*$") then
       if f.lang ~= "" and #f.body > 0 then recolour_fence(L) end
       banded(L, "", nil, nil, R.NOT)
       L.fence, L.gap = nil, true
@@ -183,9 +198,10 @@ local function line(L, s)
     close(L) want_gap(L) gap(L)
     return wrapped(L, title, NONE, NONE, L.style.title, L.room)
   end
-  if find(s, "^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
+  local rc = match(s, "^%s*([-*_])%s*%1%s*%1[%s%-*_]*$")
+  if rc and not find(s, "[^%s" .. (rc == "-" and "%-" or rc) .. "]") then
     close(L) want_gap(L) gap(L)
-    local t = L.style.signs.rule:rep(L.room)
+    local t = L.style.signs.rule:rep(math.max(1, math.floor(L.room / math.max(1, W.width(L.style.signs.rule)))))
     return push(L, t, { 0, #t, L.style.rule })
   end
   if find(s, "^%s*|") then
@@ -206,7 +222,8 @@ local function line(L, s)
     local first = lead .. (find(bullet, "^%d") and bullet or L.style.signs.bullet) .. " "
     return wrapped(L, item, { first, L.style.bullet, #lead }, { (" "):rep(W.width(first)) }, L.base, L.room)
   end
-  if L.para then L.para = L.para .. " " .. s else L.para = match(s, "^%s*(.*)$") end
+  local trimmed = match(s, "^%s*(.*)$")
+  if L.para then L.para = L.para .. " " .. trimmed else L.para = trimmed end
 end
 
 function M.new(width, indent, data, styles)
@@ -232,18 +249,19 @@ function M.feed(L, s)
   end
   L.tail = sub(all, i)
   local f = L.fence
-  if f and lines > 0 and f.lang ~= "" and #f.body > 0 and (#f.body <= BIG or not L.live) then recolour_fence(L) end
+  local t = L.tail
+  local closes = f and (find(t, "^%s*" .. f.mark .. "+%s*$") or L.live and find(t, "^%s*" .. sub(f.mark, 1, 1) .. "+$"))
+  local tail_recolour = f and t ~= "" and not closes and not L.live and f.lang ~= "" and (#f.body <= BIG or from == 1)
+  if f and f.lang ~= "" and #f.body > 0 and not tail_recolour and (closes or (lines > 0 and (#f.body <= BIG or (not L.live and from == 1)))) then recolour_fence(L) end
   -- all up to here is final, but for a paragraph or table still open
   L.done, L.gap0, L.para0, L.rows0 = L.n, L.gap, L.para, L.rows
   L.open = L.live
-  local t = L.tail
   if L.rows then L.rows = vim.list_slice(L.rows) end
   if f then
     -- (a last line without its end: the closing mark isn't code, nor what may become one)
-    local closes = find(t, "^%s*" .. f.mark) or L.live and find(t, "^%s*[`~]+$")
     if t ~= "" and not closes then
       code(L, t)
-      if not L.live and f.lang ~= "" then f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil end
+      if tail_recolour then f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil end
     end
     banded(L, "", nil, nil, R.NOT)
   elseif t ~= "" then

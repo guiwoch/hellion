@@ -39,6 +39,7 @@ end
 local function let_out(self, n, s)
   n.pieces = n.pieces or { n.data.text or "" }
   n.pieces[#n.pieces + 1] = s
+  if #n.pieces > 64 then n.pieces = { table.concat(n.pieces) } end
   if not n.grown then
     n.grown = {}
     self.grown = self.grown or {}
@@ -51,8 +52,17 @@ end
 local function indent(self, n)
   local was = n.indent
   n.indent = n.parent.indent + (n.data.indent or 0)
-  if was and was ~= n.indent then tell(self, "changed", n) end
+  local moved = was ~= nil and was ~= n.indent
+  if moved then tell(self, "changed", n) end
   if was ~= n.indent then for _, k in ipairs(n.kids) do indent(self, k) end end
+  return moved
+end
+
+local function touch_kids(self, n)
+  for _, k in ipairs(n.kids) do
+    if not k.hidden then tell(self, "changed", k) end
+    touch_kids(self, k)
+  end
 end
 
 -- The lines drawn beside a node by what it is under: { column, text, highlight, … }. lit, its: the lines of node
@@ -92,7 +102,7 @@ local function set(self, c)
     tell(self, "added", n)
     return
   end
-  local redo = false
+  local redo, guide_changed = false, false
   for k, x in pairs(c) do
     if x == vim.NIL then x = nil end -- (takes a field away)
     if not OWN[k] and k ~= "open" and k ~= "hidden" and not vim.deep_equal(n.data[k], x) then
@@ -101,12 +111,15 @@ local function set(self, c)
       if k == "text" then
         n.pieces, n.wait = nil, nil
         self.waiting[n] = nil
-      elseif k == "kind" then n.kind = x end
+      elseif k == "kind" then n.kind = x
+      elseif k == "guide" then guide_changed = true end
     end
   end
+  local hiding = c.hidden == true and not n.hidden
   if redo then
-    tell(self, "changed", n)
-    indent(self, n)
+    local moved = indent(self, n)
+    if not moved and not hiding then tell(self, "changed", n) end
+    if guide_changed and not hiding then touch_kids(self, n) end
   end
   if c.hidden ~= nil and c.hidden ~= n.hidden then
     if c.hidden then tell(self, "removing", n) end

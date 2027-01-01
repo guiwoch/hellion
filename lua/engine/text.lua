@@ -3,13 +3,20 @@
 local api = vim.api
 local M = {}
 
--- rows as yanked -> lines. join(k): for the k-th row: nil, or { what stood between it and the one before, bytes of its own to leave out }, or {}: not to be copied
-function M.lines(rows, join)
+-- rows as yanked -> lines. info(k): for the k-th row: join (nil, { sep, drop }, or {} for NOT), is_blank, full layout (if paced), row index in full
+function M.lines(rows, info, expand)
   local out = {}
+  local function put(s, j, blank)
+    if j and not j[1] then return
+    elseif j and #out > 0 then out[#out] = out[#out] .. j[1] .. (#s >= j[2] and s:sub(j[2] + 1) or "")
+    else out[#out + 1] = (blank == nil and s:find("^%s+$") or blank and s == " ") and "" or s end
+  end
   for k, s in ipairs(rows) do
-    local j = join(k)
-    if j and not j[1] then -- (only there to look at)
-    elseif j and #out > 0 then out[#out] = out[#out] .. j[1] .. s:sub(j[2] + 1) else out[#out + 1] = s:find("^%s+$") and "" or s end
+    local j, blank, full, idx = info(k)
+    if expand ~= false and full and idx then
+      put(full.text[idx] or s, full.join and full.join[idx] or j, (full.text[idx] or "") == "")
+      for r = idx + 1, full.n do put(full.text[r], full.join and full.join[r], full.text[r] == "") end
+    else put(s, j, blank) end
   end
   return out
 end
@@ -52,8 +59,9 @@ function M.attach(buf, join)
     if e.regtype:byte() == 22 or e.regtype == "v" and #e.regcontents == 1 then return end -- (a part of one row, or a block: as picked)
     if e.regname:find("%u") then return end -- (added to what is there already)
     local first = vim.fn.line("'[") - 1
-    local lines = M.lines(e.regcontents, function(k) return join(first + k - 1) end)
-    if #lines == 0 or vim.deep_equal(lines, e.regcontents) then return end
+    local lines = M.lines(e.regcontents, function(k) return join(first + k - 1) end, e.regtype == "V")
+    if #lines == 0 then lines = { "" } end
+    if vim.deep_equal(lines, e.regcontents) then return end
     if e.regname ~= "" then vim.fn.setreg(e.regname, lines, e.regtype) return end
     local clip = vim.split(vim.o.clipboard, ",")
     for name, reg in pairs({ unnamedplus = "+", unnamed = "*" }) do if vim.list_contains(clip, name) then vim.fn.setreg(reg, lines, e.regtype) end end

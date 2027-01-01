@@ -27,6 +27,7 @@ function B.fit(s, room)
     local mid = math.ceil((lo + hi) / 2)
     if W.width(vim.fn.strcharpart(s, 0, mid)) <= room - 1 then lo = mid else hi = mid - 1 end
   end
+  while lo > 0 and W.width(vim.fn.strcharpart(s, lo, 1)) == 0 do lo = lo - 1 end
   return vim.fn.strcharpart(s, 0, lo) .. "…"
 end
 
@@ -52,20 +53,29 @@ B.kinds.line = function(data, text, width, indent)
   if data.band then spans = { data.band[2] or 0, 0, data.band[1] } end
   for _, p in ipairs(parts) do
     local s = p[1]:gsub("\n", " ")
-    if p.cut then s = room >= (p.least or 1) and B.fit(s, room) or "" elseif p.fill then s = s:rep(math.max(3, room)) end
+    if p.cut then s = room >= (p.least or 1) and B.fit(s, room) or "" room = room - W.width(s)
+    elseif p.fill then local sw = math.max(1, W.width(s)) local n = math.floor(room / sw) s = n > 0 and s:rep(math.max(math.min(3, n), n)) or "" room = room - W.width(s) end
     if s ~= "" then
-      if data.light then over = vim.list_extend(over or {}, { indent + W.width(row), s, p.beat and { p.beat[1], p.beat[2], rest = p[2] } or p[2] })
-      elseif p.beat then over = vim.list_extend(over or {}, { indent + W.width(row), s, { p.beat[1], p.beat[2], rest = p[2] } }) end
+      local hl = p[2] or "EngineText"
+      if data.light then over = vim.list_extend(over or {}, { indent + W.width(row), s, p.beat and { p.beat[1], p.beat[2], rest = hl } or hl })
+      elseif p.beat then over = vim.list_extend(over or {}, { indent + W.width(row), s, { p.beat[1], p.beat[2], rest = hl } }) end
       if p[2] then vim.list_extend(spans, { #row, #row + #s, p[2] }) end
       row = row .. s
     end
   end
-  if data.light then return { "" }, { {} }, over and { over } end
-  if data.band then spans[2] = #row end
   local a = data.after
-  if a and indent + W.width(row) + W.width(a[1]) <= edge then
-    over = vim.list_extend(over or {}, { indent + W.width(row), a[1], a.beat and { a.beat[1], a.beat[2], rest = a[2] } or a[2] })
+  if a then
+    local atxt = a[1]:gsub("\n", " ")
+    if atxt ~= "" and indent + W.width(row) + W.width(atxt) <= edge - (right and rw + 1 or 0) then
+      local ahl = a[2] or "EngineText"
+      over = vim.list_extend(over or {}, { indent + W.width(row), atxt, a.beat and { a.beat[1], a.beat[2], rest = ahl } or ahl })
+    end
   end
+  if data.light then
+    over = R.edge(indent + W.width(row), edge, data.band and data.band[1], right, over)
+    return { "" }, { {} }, over and { over }, nil, { B.NOT }
+  end
+  if data.band then spans[2] = #row end
   over = R.edge(indent + W.width(row), edge, data.band and data.band[1], right, over)
   return { row }, { spans }, over and { over }
 end
@@ -75,7 +85,10 @@ end
 B.kinds.text = function(data, text, width, indent)
   local s, all = "", {}
   for _, p in ipairs(data.parts or { { text, data.hl or "EngineText" } }) do
-    if p[1] ~= "" then vim.list_extend(all, { #s, #s + #p[1], p[2] }) s = s .. p[1] end
+    if p[1] ~= "" then
+      if p[2] then vim.list_extend(all, { #s, #s + #p[1], p[2] }) end
+      s = s .. p[1]
+    end
   end
   s = s:gsub("\n", " ")
   local hang, room, rows, spans, join = data.hang or 0, width - indent - (data.margin or 0), {}, {}, {}
@@ -101,9 +114,10 @@ B.kinds.quote = function(data, text, width, indent)
   local w = W.width(band[1])
   local L = md.new(width, indent + w, data, B.styles)
   md.feed(L, text .. "\n")
+  if L.n == 0 then L.n, L.text[1], L.spans[1] = 1, "", {} end
   for i = 1, L.n do
     L.lead[i] = w + (L.lead[i] or 0)
-    if band[2] then L.over[i] = vim.list_extend({ indent, band[1], band[2] }, L.over[i] or {}) end
+    if band[1] ~= "" then L.over[i] = vim.list_extend({ indent, band[1], band[2] or "EngineText" }, L.over[i] or {}) end
   end
   return L.text, L.spans, L.over, L.lead, L.join
 end
@@ -111,9 +125,10 @@ end
 local function rows(colour)
   return function(_, text)
     local out, spans, n = {}, {}, 0
-    for l in (text .. "\n"):gmatch("(.-)\n") do
+    local src = text == "" and "\n" or (text:sub(-1) == "\n" and text or text .. "\n")
+    for l in src:gmatch("(.-)\n") do
       n = n + 1
-      l = l:gsub("\t", "  ")
+      l = l:gsub("\r$", ""):gsub("\t", "  ")
       out[n] = l
       local hl = colour(l)
       if hl then spans[n] = { 0, #l, hl } end
@@ -132,6 +147,7 @@ function B.layout(n, text, width)
     if type(kind) == "table" then
       local L = kind.new(width, indent, n.data, B.styles)
       kind.feed(L, text)
+      for i = 1, L.n do if L.text[i]:find("\n", 1, true) then error("a row with a line break", 0) end end
       return L
     end
     local t, s, o, lead, join, marks = kind(n.data, text, width, indent)

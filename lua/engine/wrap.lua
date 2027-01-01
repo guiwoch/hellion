@@ -9,14 +9,14 @@ function M.width(s)
   return find(s, "[%z\1-\31\127]") and vim.fn.strdisplaywidth((s:gsub("%z", "\1"))) or strwidth(s)
 end
 
--- the most bytes of s[from..to] that fit in w cells, at least one character
+-- the most bytes of s[from..to] that fit in w cells, at least one character (keeping combining marks attached)
 local function cut(s, from, to, w)
   local used, i = 0, from
   while i <= to do
     local b = byte(s, i)
-    local n = b < 0x80 and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4
+    local n = math.min(to - i + 1, b < 0x80 and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4)
     local cw = b > 31 and b < 127 and 1 or M.width(sub(s, i, i + n - 1))
-    if used + cw > w and i > from then break end
+    if used + cw > w and i > from and cw > 0 then break end
     used, i = used + cw, i + n
   end
   return i - 1, used
@@ -51,10 +51,11 @@ function M.wrap(s, w)
     else
       if row then out[n + 1], out[n + 2], n = row, last, n + 2 end
       while ww > w do
-        local e, u = cut(s, a, b, w)
+        local e = cut(s, a, b, w)
         out[n + 1], out[n + 2], n = a, e, n + 2
-        a, ww = e + 1, ww - u
+        a = e + 1
         if a > b then break end
+        ww = M.width(sub(s, a, b))
       end
       if a <= b then row, last, used = a, b, ww else row = nil end
     end
@@ -72,16 +73,16 @@ function M.code(s, w, further)
   local out, start = {}, 0
   while start < #s do
     local room = math.max(1, start == 0 and w or w - (further or 0))
-    local used, pos, space = 0, start, nil
+    local used, pos, space, space_w = 0, start, nil, 0
     while pos < #s do
       local b = byte(s, pos + 1)
-      local len = b < 0x80 and 1 or vim.str_utf_end(s, pos + 1) + 1
+      local len = math.min(#s - pos, b < 0x80 and 1 or vim.str_utf_end(s, pos + 1) + 1)
       local cw = b > 31 and b < 127 and 1 or M.width(sub(s, pos + 1, pos + len))
-      if used + cw > room and pos > start then break end
+      if used + cw > room and pos > start and cw > 0 then break end
       used, pos = used + cw, pos + len
-      if b == 32 then space = pos end
+      if b == 32 then space, space_w = pos, used end
     end
-    if pos < #s and space and space - start > w * 0.6 then pos = space end
+    if pos < #s and space and space_w > room * 0.6 then pos = space end
     out[#out + 1], out[#out + 2] = start, pos
     start = pos
   end

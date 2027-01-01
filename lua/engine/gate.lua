@@ -7,10 +7,10 @@ local motion = require("engine.motion")
 local G = {}
 G.__index = G
 
-function G.new() return setmetatable({ regions = {}, acts = {}, next = {}, now = 0, high = 50, out = {} }, G) end
+function G.new() return setmetatable({ regions = {}, acts = {}, next = {}, now = 0, seq = 0, high = 50, out = {} }, G) end
 
 -- a new frame. high: the window's height: more rows than that never come or go one by one
-function G:begin(now, high) self.now, self.high, self.acts = now, high, {} end
+function G:begin(now, high) self.now, self.high, self.acts, self.seq = now, high, {}, self.seq + 1 end
 
 -- What happens together, in one way. how: a move's name, or { rows = name, change = name }. nil: at once.
 function G:act(how, kind)
@@ -18,10 +18,11 @@ function G:act(how, kind)
   if type(how) == "table" then name = how[kind] elseif kind ~= "rows" then return nil end
   local move = name and motion.on and motion.moves[name]
   if not move then return nil end
-  local a = self.acts[name]
+  local key = kind .. "\0" .. name
+  local a = self.acts[key]
   if not a then
-    a = { move = move, kind = kind, from = self.now - (move.ahead or 0), ms = motion.time(move.ms) }
-    self.acts[name] = a
+    a = { move = move, kind = kind, from = self.now - (move.ahead or 0), seq = self.seq, ms = motion.time(move.ms) }
+    self.acts[key] = a
   end
   return a
 end
@@ -54,7 +55,7 @@ local function finish(self, R)
   put(self, w + R.shown, w + R.shown, R.held, R.held_margins)
   table.remove(self.regions, index(self, R))
 end
-function G:finish() while self.regions[1] do finish(self, self.regions[1]) end end
+function G:finish() while self.regions[1] do finish(self, self.regions[1]) end self.next = {} end
 
 local function hold(R, i, gone, lines, margins) -- change what is held: `gone` rows after the i-th, then lines
   local a, m = R.held, R.held_margins
@@ -97,7 +98,7 @@ local function of(self, f, l, act)
   for _, R in ipairs(self.regions) do
     if l >= R.at and f <= R.at + R.n then
       if R.act == act then return R end
-      if R.act.kind == act.kind and R.act.from < act.from and not R.act.move.apart and not act.move.follows then
+      if R.act.kind == act.kind and R.act.seq < act.seq and not R.act.move.apart and not act.move.follows then
         local inside = f < R.at + R.n and l > R.at
         if not late or inside and not over then late, over = R, inside end
       end
@@ -127,13 +128,13 @@ local function leave(self, f, l, act, looks)
   end
   local i, w = index(self, R), start(self, R)
   if R.n > 0 and f == R.at and l == R.at + R.n then
-    local keep = math.min(R.shown, #looks)
+    local keep = math.min(R.shown, #looks, math.max(0, self.high - R.ghost))
     put(self, w + R.ghost + keep, w + R.ghost + R.shown, {}, {})
     vim.list_extend(R.looks, slice(looks, 1, keep))
     R.ghost, R.n, R.shown, R.was, R.held, R.held_margins = R.ghost + keep, 0, 0, 0, {}, {}
   elseif l == R.at then
     if i > 1 and f < self.regions[i - 1].at + self.regions[i - 1].n then return false end
-    local keep = math.min(#looks, l - f)
+    local keep = math.min(#looks, l - f, math.max(0, self.high - R.ghost))
     w = w - (l - f)
     put(self, w + keep, w + l - f, {}, {})
     R.looks = vim.list_extend(slice(looks, 1, keep), R.looks)
@@ -256,6 +257,16 @@ end
 -- places -------------------------------------------------------------------------------
 
 function G:extra() local n = 0 for _, R in ipairs(self.regions) do n = n + more(R) end return n end
+function G:is_ghost(w)
+  local by = 0
+  for _, R in ipairs(self.regions) do
+    local a = R.at + by
+    if w < a then return false end
+    if w < a + R.ghost then return true end
+    by = by + more(R)
+  end
+  return false
+end
 
 -- a row of the window -> the flow's. One that is gone: what took its place, or what is before it.
 function G:to_flow(w)

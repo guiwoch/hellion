@@ -403,4 +403,109 @@ T.done({
     vim.wait(100) n = 0 vim.wait(150)
     T.eq(n, 0, "frames while nothing happens")
   end },
+  { "empty paced append, nil highlight fade, and yank during pacing/ghosts stay safe and whole", function()
+    vim.v.errmsg = ""
+    local d, v = doc({ follow = true }, {
+      { set = "a", kind = "markdown", text = "", pace = "words" },
+      { set = "b", kind = "line", light = true, parts = { { "plain", nil } } },
+    })
+    d:apply({ { append = "a", text = "" } }) frame(d)
+    d:apply({ { set = "b", hidden = true }, { set = "c", kind = "line", text = "shown" } }, "swap")
+    frame(d, 16)
+    d:apply({ { append = "a", text = "first second third fourth fifth sixth seventh eighth" } })
+    frame(d, 16)
+    vim.cmd('normal! 1Gyy')
+    T.eq(fn.getreg('"', 1, true), { "first second third fourth fifth sixth seventh eighth" })
+    all(d) same(v)
+    T.eq(vim.v.errmsg, "")
+  end },
+  { "many nodes: layout and streaming stay fast (O(log N) row lookups)", function()
+    local changes = {}
+    for i = 1, 2000 do changes[i] = { set = "n" .. i, kind = "line", text = "row " .. i } end
+    local d, v = doc({ follow = true }, changes)
+    all(d) same(v)
+    local t0 = vim.uv.hrtime()
+    for i = 1, 20 do d:apply({ { append = "n2000", text = " x" } }) frame(d) end
+    local ms = (vim.uv.hrtime() - t0) / 1e6
+    assert(ms < 200, "streaming with 2000 nodes too slow: " .. ms .. "ms")
+  end },
+  { "levels: moving along a spine with j/k enters where the cursor is now, never jumping back", function()
+    local d, v = doc({}, {
+      { set = "w", kind = "line", text = "work", guide = { "│", "EngineGuide" } },
+      { set = "c1", under = "w", indent = 2, kind = "line", text = "call1", guide = { "┊", "EngineGuide" } },
+      { set = "o1", under = "c1", indent = 2, kind = "code", text = "a1\na2" },
+      { set = "c2", under = "w", indent = 2, kind = "line", text = "call2", guide = { "┊", "EngineGuide" } },
+      { set = "o2", under = "c2", indent = 2, kind = "code", text = "b1\nb2" },
+    })
+    all(d)
+    local function at(l) api.nvim_win_set_cursor(v.win, { l, 0 }) api.nvim_exec_autocmds("CursorMoved", { buffer = v.buf }) end
+    -- Out from o1 -> c1 -> w, then move down to o2 (row 7), then back in -> c2 -> o2 staying on row 7!
+    at(3) assert(d:out(v)) assert(d:out(v)) T.eq(v:node().id, "w")
+    at(7) T.eq(v:node().id, "w")
+    T.eq(d:back(v), {}) T.eq(v:node().id, "c2")
+    T.eq(d:back(v), {}) all(d)
+    T.eq(api.nvim_win_get_cursor(v.win)[1], 7)
+    -- Walking up onto open header w drops selection instead of trapping l
+    at(7) assert(d:out(v)) assert(d:out(v)) T.eq(v:node().id, "w")
+    at(1) T.eq(v:node().id, "w") T.eq(d:back(v), false)
+  end },
+  { "scrolling up with wheel/trackpad from the bottom is not yanked back by follow or beat frames", function()
+    local d, v = doc({ follow = true, free = 0.25 }, session(8)) all(d)
+    local end_top = top(v)
+    -- Simulate trackpad scroll up by 3 rows (cursor stays at bottom line, only topline moves)
+    api.nvim_win_call(v.win, function() vim.fn.winrestview({ topline = end_top - 3 }) end)
+    frame(d, 33) frame(d, 33)
+    T.eq(top(v), end_top - 3)
+    -- Even when new content arrives, viewport stays where the user scrolled
+    d:apply({ { set = "extra", kind = "line", text = "new row" } }) all(d)
+    T.eq(top(v), end_top - 3)
+  end },
+  { "edge cases: narrow code label, nil highlights, empty quote, zero-height fold, height resize", function()
+    local d, v = doc({ follow = true }, {
+      { set = "p", kind = "line", parts = { { "a", nil }, { "b", "EngineText" } }, after = { "c", nil } },
+      { set = "q", kind = "quote", text = "", band = { "│", nil } },
+      { set = "t", kind = "text", parts = { { "hi", nil }, { "!", "EngineText" } } },
+      { set = "m", kind = "markdown", text = "```javascript\nlocal x = 1\n```" },
+      { set = "z", kind = "line", text = "wrap", open = true },
+      { set = "z0", under = "z", kind = "text", text = "" },
+    })
+    all(d)
+    -- Narrow window must not crash on R.edge negative virt_text_win_col
+    api.nvim_win_set_width(v.win, 6)
+    all(d)
+    same(v)
+    -- Fold parent with empty child, then mutate child: must not leak or corrupt sum
+    d:apply({ { set = "z", open = false } }) all(d)
+    d:apply({ { set = "z0", text = "now big\nmore" } }) all(d)
+    same(v)
+    d:apply({ { set = "z", open = true } }) all(d)
+    same(v)
+    -- Height-only resize keeps follow/at_end accurate
+    api.nvim_win_set_width(v.win, 40)
+    all(d)
+    local h0 = api.nvim_win_get_height(v.win)
+    api.nvim_win_set_height(v.win, math.max(3, h0 - 4))
+    frame(d, 16)
+    local cur = api.nvim_win_get_cursor(v.win)[1]
+    assert(cur == v:total(), "cursor stays at end after height resize")
+  end },
+  { "eol virtual text is not duplicated when a float overlaps the window", function()
+    local d, v = doc({}, {
+      { set = "a", kind = "line", text = ("x"):rep(28) },
+      { set = "b", kind = "line", text = "second line" },
+    })
+    v:set_decorate(function(_, _, row, out)
+      if row == 0 then
+        out.over = { -1, " TAG1", "EngineGuide" }
+      end
+    end)
+    all(d)
+    local fb = api.nvim_create_buf(false, true)
+    local fw = api.nvim_open_win(fb, false, { relative = "win", win = v.win, row = 1, col = 2, width = 10, height = 2, border = "rounded" })
+    vim.cmd.redraw()
+    local line = screen(v)[1]
+    api.nvim_win_close(fw, true)
+    local _, count = line:gsub("TAG1", "")
+    T.eq(count, 1, "expected one TAG1, got: " .. line)
+  end },
 })

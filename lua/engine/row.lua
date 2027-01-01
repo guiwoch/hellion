@@ -30,10 +30,11 @@ M.NOT = {} -- a row that is only there to look at: not copied
 function M.edge(from, edge, band, right, over)
   local at = edge
   for _, p in ipairs(right or {}) do at = at - W.width(p[1]) end
+  if at < 0 then right, at = nil, edge end
   over = over or {}
   if band and at > from then vim.list_extend(over, { from, (" "):rep(at - from), band }) end
   for _, p in ipairs(right or {}) do
-    vim.list_extend(over, { at, p[1], p[2] })
+    vim.list_extend(over, { at, p[1], p[2] or "EngineFaint" })
     at = at + W.width(p[1])
   end
   return #over > 0 and over or nil

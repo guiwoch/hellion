@@ -18,24 +18,41 @@ local function run(s, base, style, open, put)
       local e = find(s, "`", i, true)
       if e or open then put(sub(s, i, (e or n + 1) - 1), style.code) i = (e or n) + 1
       else put(c, base) end
+    elseif c == "*" and sub(s, i, i + 1) == "**" then
+      local e = find(s, "***", i + 2, true)
+      if e and e > i + 2 then run(sub(s, i + 2, e - 1), style.bold_italic, style, false, put) i = e + 3
+      elseif not e and open then return run((sub(s, i + 2):gsub("%*+$", "")), style.bold_italic, style, true, put)
+      else put("***", base) i = i + 2 end
     elseif c == "*" and sub(s, i, i) == "*" then
       local e = find(s, "**", i + 1, true)
       if e and e > i + 1 then run(sub(s, i + 1, e - 1), style.bold, style, false, put) i = e + 2
       elseif not e and open then return run((sub(s, i + 1):gsub("%*$", "")), style.bold, style, true, put)
       else put("**", base) i = i + 1 end
     elseif c == "[" then
-      local _, e, label = find(s, "^%[([^%]]+)%]%([^%)%s]+%)", a)
+      local e, label
+      local _, m, lbl = find(s, "^%[([^%]]+)%]%(", a)
+      if m then
+        local depth, j = 1, m + 1
+        while j <= n and depth > 0 do
+          local ch = sub(s, j, j)
+          if ch == "(" then depth = depth + 1
+          elseif ch == ")" then depth = depth - 1
+          elseif ch:find("%s") then depth = -1 break end
+          j = j + 1
+        end
+        if depth == 0 and j > m + 2 then e, label = j - 1, lbl end
+      end
       if not e and open then
         _, e, label = find(s, "^%[([^%]]*)$", a)
         if not e then _, e, label = find(s, "^%[([^%]]+)%]$", a) end
-        if not e then _, e, label = find(s, "^%[([^%]]+)%]%([^%)%s]*$", a) end
+        if not e then _, e, label = find(s, "^%[([^%]]+)%]%([^%s]*$", a) end
       end
       if e then put(label, style.link) i = e + 1 else put(c, base) end
     elseif (c == "*" or c == "_") and (a == 1 or find(s, "^[%s%(]", a - 1)) and (find(s, "^%S", i) or open and i > n) then
       local e = find(s, c, i + 1, true)
       if e and find(s, "^%S", e - 1) and (e == n or find(s, "^[%s%p]", e + 1)) then
-        put(sub(s, i, e - 1), base == style.bold and style.bold_italic or style.italic) i = e + 1
-      elseif not e and open then put(sub(s, i), base == style.bold and style.bold_italic or style.italic) return
+        run(sub(s, i, e - 1), base == style.bold and style.bold_italic or style.italic, style, false, put) i = e + 1
+      elseif not e and open then run(sub(s, i), base == style.bold and style.bold_italic or style.italic, style, true, put) return
       else put(c, base) end
     else put(c, base) end
   end

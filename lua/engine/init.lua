@@ -67,13 +67,15 @@ function D:frame(now)
   self.queue = {}
   for _, v in ipairs(self.views) do v:hold(now) end
   local refused = c:apply(q)
+  local bad = {}
+  for _, r in ipairs(refused) do bad[r.change] = true end
   for _, x in ipairs(q) do
-    if type(x.keys) == "table" then for _, v in ipairs(self.views) do v.input:learn(x.keys) end end
+    if not bad[x] and type(x.keys) == "table" then for _, v in ipairs(self.views) do v.input:learn(x.keys) end end
   end
   c:release(function(n, text)
     local pace = motion.paces[n.data.pace]
     if not pace or n.hidden or #self.views == 0 or not motion.on then return #text end
-    local p = self.paced[n] or { at = now - dt, size = 0 }
+    local p = self.paced[n] or { at = now - dt, grew = now, size = 0 }
     self.paced[n] = p
     if #text > p.size then p.grew = now end
     local k = pace(text, math.max(1, math.min(100, now - p.at)), { live = n.data.live, still = now - p.grew })
@@ -103,7 +105,16 @@ vim.api.nvim_create_autocmd("WinResized", { group = group, callback = function()
     if doc then doc:wake() end
   end
 end })
-vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = theme.setup })
+vim.api.nvim_create_autocmd("WinClosed", { group = group, callback = function(e)
+  local win = tonumber(e.match)
+  if not win then return end
+  for doc in pairs(all) do
+    for i = #doc.views, 1, -1 do
+      if doc.views[i].win == win then table.remove(doc.views, i):close() end
+    end
+  end
+end })
+vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = function() theme.setup(true) end })
 
 -- the view in a window, and its doc
 function E.at(win)

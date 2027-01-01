@@ -7,19 +7,22 @@ local V = {}
 V.__index = V
 
 -- only what the rows depend on. Numbers, signs, the cursor's line …: whoever opens the window decides
-local LOOK = { wrap = false, foldenable = false, list = false, sidescrolloff = 0 }
+local LOOK = { wrap = false, foldenable = false, list = false, sidescrolloff = 0, smoothscroll = false }
 
-local function width(win) return api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff end
+local function width(win, cap)
+  local w = api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff
+  return cap and cap > 0 and math.min(w, cap) or w
+end
 
--- opts: win, follow (stay at the end while the cursor is there), free (the part of the window kept empty below the end, 0), on(action), keys { lhs = action }
+-- opts: win, follow (stay at the end while the cursor is there), free (the part of the window kept empty below the end, 0), max_width (0: window's), on(action), keys { lhs = action }
 function V.new(content, opts)
   local win = opts.win or 0
   if win == 0 then win = api.nvim_get_current_win() end
-  local v = setmetatable({ content = content, win = win, follow = opts.follow == true, free = opts.free or 0 }, V)
+  local v = setmetatable({ content = content, win = win, follow = opts.follow == true, free = opts.free or 0, max_width = opts.max_width or 0, decorate = opts.decorate }, V)
   v.painter = painter.new(win, function(a, b) return v:look(a, b) end)
   v.buf = v.painter.buf
   for k, x in pairs(LOOK) do api.nvim_set_option_value(k, x, { win = win, scope = "local" }) end
-  v.flow = flow.new(content, width(win))
+  v.flow = flow.new(content, width(win, v.max_width))
   v.flow.newest_first = v.follow
   v.gate, v.now = gate.new(), 0
   v.flow.act = function(kind) return v.gate:act(content.how, kind) end
@@ -42,21 +45,26 @@ function V.new(content, opts)
   end, opts)
   v.levels = levels.new()
   text.attach(v.buf, function(row)
+    if v.gate:is_ghost(row) then return {} end
     local n, i = v.flow:at(v.gate:to_flow(row))
-    local join = n and v.flow:laid(n).join
-    return join and join[i]
+    local L = n and v.flow:laid(n)
+    if not L then return nil, true end
+    local full = i == L.n and v.flow:full(n) or nil
+    return L.join and L.join[i], i < 1 or L.text[i] == "", full, i
   end)
   api.nvim_create_autocmd({ "CursorMoved", "WinEnter", "WinLeave", "BufLeave" }, { buffer = v.buf, callback = function(e) v:moved(e.event) end })
   return v
 end
 
 function V:alive() return api.nvim_win_is_valid(self.win) and api.nvim_win_get_buf(self.win) == self.buf end
-function V:close() self.painter.hide(false) self.flow:close() self.painter:close() end
+function V:close() self.painter:hide(false) self.flow:close() self.painter:close() end
 function V:node()
   return self.levels:node() or (self:here())
 end
-function V:here() return self.flow:at(self.gate:to_flow(api.nvim_win_get_cursor(self.win)[1] - 1)) end
+function V:at_row(row) return self.flow:at(self.gate:to_flow(row)) end
+function V:here() return self:at_row(api.nvim_win_get_cursor(self.win)[1] - 1) end
 function V:total() return self.flow:total() + self.gate:extra() end
+function V:set_decorate(fn) self.decorate = fn self.painter:again() end
 
 -- fn(row, look) for n rows of the flow from a on, the first being row `at`
 function V:rows(a, b, at, fn)
@@ -64,8 +72,10 @@ function V:rows(a, b, at, fn)
   self.flow:each(a, b, function(n, i, r)
     if guides[n] == nil then guides[n] = self.content.guides(n, lit, "EngineLit") or false end
     local L = self.flow:laid(n)
-    fn(at + r - a, { spans = L.spans[i], over = tinting.beaten(L.over[i], self.now) or L.over[i], tints = self.tinting:spans(n, i),
-      guides = guides[n] or nil, len = #(L.text[i] or "") })
+    local look = { spans = L.spans[i], over = tinting.beaten(L.over[i], self.now) or L.over[i], tints = self.tinting:spans(n, i),
+      guides = guides[n] or nil, len = #(L.text[i] or "") }
+    if self.decorate then self.decorate(n, i, at + r - a, look) end
+    fn(at + r - a, look)
   end)
 end
 
@@ -83,17 +93,20 @@ function V:look(a, b)
       out[r] = x
     end)
   end, function(x, w, R, i) out[w] = tinting.faded(x, R.edge and i == R.ghost and R.ghost < #R.looks and R.edge or R.level) end)
-  local line = self.beside and out[self.beside]
-  if line and line.guides then line.guides = self.content.guides(self:here(), self.levels:node(), "EngineCursor") end
+  local line, cur = self.beside and out[self.beside], self.beside and self:here()
+  if line and line.guides and cur then line.guides = self.content.guides(cur, self.levels:node(), "EngineCursor") end
   return out
 end
 
 -- the cursor went somewhere by itself, or a level was selected: the lines beside are lit, one piece of them is the cursor
 function V:moved(event)
   local was, lit = self.beside, self.levels:node()
-  local inside = self.levels:moved((self:here()))
-  self.beside = inside and api.nvim_get_current_win() == self.win and event ~= "WinLeave" and event ~= "BufLeave" and api.nvim_win_get_cursor(self.win)[1] - 1 or nil
-  self.painter.hide(self.beside ~= nil)
+  local cur = api.nvim_win_get_cursor(self.win)
+  if cur[1] < self:total() then self.scrolled_up = false end
+  local n, i = self:here()
+  local inside = self.levels:moved(n, i)
+  self.beside = inside and api.nvim_get_current_win() == self.win and event ~= "WinLeave" and event ~= "BufLeave" and cur[1] - 1 or nil
+  self.painter:hide(self.beside ~= nil)
   if was ~= self.beside or lit ~= self.levels:node() or not event then self.painter:again() end
 end
 
@@ -109,7 +122,7 @@ end
 function V:back()
   local shut, from = self.levels:back()
   if not shut then return false end
-  if from then self.goal = { id = from.n.id, at = "cursor", i = from.i, col = from.col } end
+  if from then self.goal = { id = from.n.id, at = "cursor", i = from.i, col = from.col, keep_shut = #shut > 0 and 2 or nil } end
   self:moved()
   return shut
 end
@@ -117,6 +130,7 @@ end
 -- to the next (by 1) or the one before (by -1) of the nodes with this `stop`; false when there is none
 function V:step(by, stop)
   local here, found, seen = self:here(), nil, false
+  if by > 0 and not here then seen = true end
   local function walk(n)
     for _, k in ipairs(n.kids) do
       if self.flow:laid(k) then
@@ -132,7 +146,11 @@ function V:step(by, stop)
   self.goal = { id = found.id, at = "cursor", i = 1, col = 0 }
   return true
 end
-function V:row_of(n) return self.gate:to_window(self.flow:first(n)) + 1 end
+function V:row_of(n, i)
+  local L = n and not n.gone and self.flow:laid(n)
+  if not L then return nil end
+  return self.gate:to_window(self.flow:first(n) + math.max(1 - L.above, math.min(i or 1, L.n)) - 1) + 1
+end
 
 -- what on screen beats, as one value: another one means it looks different now; and whether it goes on
 function V:beats(a, b)
@@ -155,16 +173,21 @@ function V:hold(now)
   self.gate:begin(now, api.nvim_win_get_height(self.win))
   local cur = api.nvim_win_get_cursor(self.win)
   local total = self:total()
-  self.at_end = self.follow and (cur[1] >= total and not self.goal or self.goal and self.goal.at == "end")
-  if self.at_end then self.goal = nil end
-  self.flow.newest_first = self.at_end
+  local h = api.nvim_win_get_height(self.win)
   local top = vim.fn.getwininfo(self.win)[1].topline
+  local end_top = math.max(1, total - h + 1 + math.floor(h * self.free))
+  if self.last_top and top < self.last_top and top < end_top then self.scrolled_up = true
+  elseif top >= end_top or (self.last_line and cur[1] ~= self.last_line and cur[1] >= total) then self.scrolled_up = false end
+  self.want_end = self.goal and self.goal.at == "end" or false
+  self.at_end = self.follow and ((cur[1] >= total and not self.scrolled_up and not self.goal) or self.want_end)
+  if self.at_end then self.goal, self.scrolled_up = nil, false end
+  self.flow.newest_first = self.at_end
   local function spot(row)
     local n, i = self.flow:at(self.gate:to_flow(row))
     local L = n and self.flow:laid(n)
     return n and { n = n, i = i, from_end = L.n - i, parents = V.parents(n) }
   end
-  self.kept = { top = spot(top - 1), cur = spot(cur[1] - 1), off = cur[1] - top, line = cur[1], col = cur[2] }
+  self.kept = { top = spot(top - 1), top_row = top, cur = spot(cur[1] - 1), off = cur[1] - top, line = cur[1], col = cur[2] }
 end
 
 function V.parents(n) local t = {} while n.parent do t[#t + 1] = n n = n.parent end return t end
@@ -174,7 +197,7 @@ local function find(self, s)
   if not s then return nil end
   for _, n in ipairs(s.parents) do
     local L = not n.gone and self.flow:laid(n)
-    if L then return self.gate:to_window(self.flow:first(n) + (n == s.n and math.min(s.i, L.n) or 1) - 1) + 1 end
+    if L then return self.gate:to_window(self.flow:first(n) + (n == s.n and math.max(1 - L.above, math.min(s.i, L.n)) or 1) - 1) + 1 end
   end
 end
 
@@ -196,7 +219,11 @@ function V:settle(frame)
   local g = self.goal
   if g then
     local n = self.content.nodes[g.id]
-    local L = n and self.flow:laid(n)
+    local dead, shut = not n or n.gone or n.hidden, false
+    if not dead then local p = n.parent while p do if p.hidden then dead = true break elseif not p.open then shut = true break end p = p.parent end end
+    if shut and g.keep_shut and g.keep_shut > 0 then g.keep_shut = g.keep_shut - 1
+    elseif dead or shut then self.goal = nil end
+    local L = not dead and not shut and self.flow:laid(n)
     if L then
       self.goal = nil
       if g.at == "cursor" then -- (only the cursor goes there; the window follows if it must)
@@ -224,6 +251,10 @@ function V:settle(frame)
     end
   end
   frame.col = k.col
+  if #frame.splices == 0 and not self.want_end and (not self.last_h or h == self.last_h) then
+    frame.top, frame.line = k.top_row, k.line
+    return
+  end
   if self.at_end then
     frame.top, frame.line = math.max(1, total - h + 1 + math.floor(h * self.free)), total
     if total ~= k.line then frame.col, frame.jump = 0, true end
@@ -241,8 +272,9 @@ end
 -- Done by the next frame that has it: it may not be laid out yet.
 function V:aim(id, at) self.goal = { id = id, at = at } end
 
+function V:set_max_width(n) self.max_width = n or 0 end
 function V:resized()
-  local w = width(self.win)
+  local w = width(self.win, self.max_width)
   if w == self.flow.width then return end
   local top = self.gate:to_flow(vim.fn.getwininfo(self.win)[1].topline - 1)
   self.gate:feed((self.flow:take()))
@@ -275,6 +307,7 @@ function V:frame(now, budget)
   if not vim.deep_equal(beat, self.beat) then vim.list_extend(redraw, rows) end
   self.beat = beat
   self.painter:paint(frame)
+  self.last_top, self.last_line, self.last_h = frame.top, frame.line, api.nvim_win_get_height(self.win)
   return frame, not done, (moving or passing) and 0 or alive and BEAT or nil
 end
 

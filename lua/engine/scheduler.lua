@@ -7,7 +7,7 @@ function S.now() return vim.uv.hrtime() / 1e6 end
 local function ask(after)
   if timer then
     if S.now() + after >= at - 1 then return end -- (one that comes soon enough is on its way)
-    timer:stop() timer:close()
+    if not timer:is_closing() then timer:stop() timer:close() end
   end
   at = S.now() + after
   timer = vim.defer_fn(function()

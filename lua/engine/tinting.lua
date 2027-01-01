@@ -105,7 +105,10 @@ function T.faded(x, level, from)
     if from and a < from then vim.list_extend(out.spans, { a, math.min(b, from), hl }) a = from end
     if b > a then vim.list_extend(out.spans, { a, b, theme.shade(hl, behind, level) }) end
   end
-  for k = 1, #(x.over or {}), 3 do vim.list_extend(out.over, { x.over[k], x.over[k + 1], from and x.over[k + 2] or theme.shade(x.over[k + 2], behind, level) }) end
+  for k = 1, #(x.over or {}), 3 do
+    local hl = x.over[k + 2]
+    vim.list_extend(out.over, { x.over[k], x.over[k + 1], from and (hl or "EngineText") or theme.shade(hl or "EngineText", behind, level) })
+  end
   return out
 end
 
@@ -118,8 +121,8 @@ function T.beaten(over, now)
       out = out or vim.list_slice(over)
       local beat = motion.beats[b[1]]
       if beat and (motion.on or beat.always) then
-        alive = true
-        local hl, text = beat.at(now * motion.speed, over[k - 1], b[2])
+        local hl, text, more = beat.at(now * motion.speed, over[k - 1], b[2], now)
+        if more ~= false then alive = true end
         out[k], out[k - 1] = hl or b.rest or "EngineText", text or over[k - 1]
       else out[k] = b.rest or "EngineText" end
     end
