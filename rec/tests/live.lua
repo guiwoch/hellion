@@ -3,8 +3,12 @@ local T = dofile(vim.fs.dirname(arg[0]) .. "/lib.lua")
 local wire = require("rec.wire")
 local sock, file = T.dir .. "/s", T.dir .. "/live.rec"
 local app = vim.system({ "nvim", "--clean", "-n", "--headless", "--listen", sock })
-vim.wait(3000, function() return vim.uv.fs_stat(sock) ~= nil end, 10)
-local c = assert(wire.connect(sock, function() end))
+local c, err
+vim.wait(3000, function()
+  c, err = wire.connect(sock, function() end)
+  return c ~= nil
+end, 20)
+assert(c, err)
 local rec = vim.system({ T.root .. "/bin/rec", "start", sock, "-o", file, "--size", "70x15" }, { text = true })
 vim.wait(5000, function() local _, chan = c.call("nvim_get_var", { "rec_channel" }) return type(chan) == "number" end, 20)
 vim.wait(200, function() return false end)
