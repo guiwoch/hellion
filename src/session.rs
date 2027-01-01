@@ -316,7 +316,15 @@ impl Session {
                 let mut list = if res["configOptions"].is_array() { options(&res["configOptions"]) } else { self.get("options").clone() };
                 // (not all say what it is now)
                 if res["configOptions"].is_null() { for o in list.as_array_mut().into_iter().flatten().filter(|o| o["id"] == id) { o["value"] = value.clone() } }
+                // (another model may come with an effort of its own: what one chose stays, where it can)
+                let effort = |l: &Value| l.as_array().into_iter().flatten().find(|o| o["what"] == "thought_level" || o["id"] == "effort").cloned().unwrap_or(Value::Null);
+                let (was, is) = (effort(self.get("options")), effort(&list));
+                let of_model = list.as_array().into_iter().flatten().any(|o| o["id"] == id && (o["what"] == "model" || id == "model"));
                 self.tell(json!({ "options": list }));
+                if of_model && !was["value"].is_null() && was["value"] != is["value"] && is["choices"].as_array().into_iter().flatten().any(|c| c["value"] == was["value"]) {
+                    let theirs = self.theirs.clone();
+                    self.request("session/set_config_option", json!({ "sessionId": theirs, "configId": is["id"], "value": was["value"] }), Wait::Option(is["id"].as_str().unwrap_or("").into(), was["value"].clone()), None);
+                }
             }
             Wait::Option(..) => {}
             Wait::Background | Wait::StopTask => {

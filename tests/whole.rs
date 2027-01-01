@@ -12,7 +12,7 @@ fn daemon(name: &str, linger: &'static str) -> Daemon {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("store")).unwrap();
     let agent = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/agent.py");
-    std::fs::write(dir.join("providers.json"), json!({ "fake": { "command": ["python3", agent] } }).to_string()).unwrap();
+    std::fs::write(dir.join("providers.json"), json!({ "fake": { "command": ["python3", agent] }, "options": { "command": ["python3", agent, "options"] } }).to_string()).unwrap();
     let child = start(&dir, linger);
     Daemon { dir, child, linger }
 }
@@ -77,8 +77,9 @@ impl Client {
         for t in all["things"].as_array().into_iter().flatten().chain(all["news"].as_array().into_iter().flatten()) { self.take(t) }
         self.n = all["n"].as_u64().unwrap();
     }
-    fn begin(&mut self) -> String {
-        let id = self.ask("session.new", json!({ "provider": "fake", "folder": "/" })).unwrap()["session"].as_str().unwrap().to_string();
+    fn begin(&mut self) -> String { self.begin_with("fake") }
+    fn begin_with(&mut self, provider: &str) -> String {
+        let id = self.ask("session.new", json!({ "provider": provider, "folder": "/" })).unwrap()["session"].as_str().unwrap().to_string();
         self.join(&id, None);
         self.until("idle");
         id
@@ -232,6 +233,18 @@ fn options_and_tasks() {
     a.ask("task.stop", json!({ "task": t })).unwrap();
     assert_eq!(a.get(&t, "state"), "stopped");
     assert!(a.ask("turn.fly", json!({})).is_err() && a.ask("session.set", json!({ "option": "model" })).is_err());
+}
+
+#[test]
+fn another_model_keeps_the_effort_one_chose() {
+    let d = daemon("effort", "60000");
+    let mut a = d.client();
+    a.begin_with("options");
+    a.ask("session.set", json!({ "option": "model", "value": "huge" })).unwrap();
+    while a.get("session", "options")[1]["value"] != "high" { a.next(); }
+    assert_eq!(a.get("session", "options")[0]["value"], "huge");
+    a.ask("session.set", json!({ "option": "model", "value": "small" })).unwrap(); // (it has none)
+    assert_eq!(a.get("session", "options").as_array().unwrap().len(), 2);
 }
 
 #[test]

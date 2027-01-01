@@ -48,6 +48,11 @@ def turn(m):
         elif do == "die": print("out of memory", file=sys.stderr, flush=True); os._exit(3)
         elif do == "fail": return None
     return {"stopReason": "end_turn"}
+# (with "options": a model that sets the effort back when it is changed, and that has none when small)
+chosen = {"model": "big", "effort": "high", "fast": False}
+def options():
+    def o(id, name, what, *values): return {"id": id, "name": name, "category": what, "currentValue": chosen[id], "options": [{"value": v, "name": str(v).capitalize()} for v in values]}
+    return [o("model", "Model", "model", "big", "huge", "small")] + ([o("effort", "Effort", "thought_level", "default", "low", "high")] if chosen["model"] != "small" else []) + [o("fast", "Fast mode", None, True, False)]
 while True:
     try: m = later.pop(0) if later else json.loads(next(lines))
     except StopIteration: break
@@ -56,7 +61,8 @@ while True:
         out({"id": rid, "result": {"agentCapabilities": {"loadSession": True}, "_meta": {"jetbrains": {"air": {"capabilities": ["asyncTasks"]}}}}})
     elif method == "session/new":
         sid = f"s{os.getpid()}"
-        out({"id": rid, "result": {"sessionId": sid, "models": {"currentModelId": "small", "availableModels": [{"modelId": "small", "name": "Small"}, {"modelId": "big", "name": "Big"}]}}})
+        if "options" in sys.argv: out({"id": rid, "result": {"sessionId": sid, "configOptions": options()}})
+        else: out({"id": rid, "result": {"sessionId": sid, "models": {"currentModelId": "small", "availableModels": [{"modelId": "small", "name": "Small"}, {"modelId": "big", "name": "Big"}]}}})
     elif method == "session/load":
         sid = m["params"]["sessionId"]
         for l in open(os.path.join(store, sid)):
@@ -67,6 +73,10 @@ while True:
         r = turn(m)
         out({"id": rid, "result": r} if r else {"id": rid, "error": {"code": 1, "message": "Internal error", "data": {"details": "no credit"}}})
     elif method == "session/set_model": out({"id": rid, "result": {}})
+    elif method == "session/set_config_option":
+        chosen[m["params"]["configId"]] = m["params"]["value"]
+        if m["params"]["configId"] == "model": chosen["effort"] = "default"
+        out({"id": rid, "result": {"configOptions": options()}})
     elif method == "_session/async_task/stop":
         up("async_task_state_update", asyncTaskId=m["params"]["asyncTaskId"], state="cancelled", summary="stopped")
         out({"id": rid, "result": {}})
