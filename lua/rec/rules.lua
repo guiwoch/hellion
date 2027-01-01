@@ -82,15 +82,19 @@ M.add("blank", "an empty screen between two full ones", function(rec)
 end)
 
 M.add("slow key", "a key that shows nothing for a while, then something", function(rec)
-  local out, fi = {}, 1
+  local out, fi, mi = {}, 1, 1
+  local moves = rec.moves or {}
   for n, e in ipairs(rec.events) do
     if e.s == "key" then
       while rec.frames[fi] and rec.frames[fi].t < e.t do fi = fi + 1 end
-      local f, later = rec.frames[fi], nil
-      for m = n + 1, #rec.events do if rec.events[m].s == "key" then later = rec.events[m].t break end end
+      while moves[mi] and moves[mi] < e.t do mi = mi + 1 end
+      local f, m, later = rec.frames[fi], moves[mi], nil
+      for k = n + 1, #rec.events do if rec.events[k].s == "key" then later = rec.events[k].t break end end
+      local first_t = f and f.t
+      if m and (not first_t or m < first_t) then first_t = m end
       -- (a key may rightly change nothing; what comes a second later is not its doing)
-      if f and f.t - e.t > M.LIMITS.slow_key_ms and f.t - e.t < 1000 and not (later and later < f.t) then
-        out[#out + 1] = { t = e.t, frames = { fi }, text = ("%s: first change after %.0f ms"):format(e.n, f.t - e.t) }
+      if first_t and first_t - e.t > M.LIMITS.slow_key_ms and first_t - e.t < 1000 and not (later and later < first_t) then
+        out[#out + 1] = { t = e.t, frames = { fi }, text = ("%s: first change after %.0f ms"):format(e.n, first_t - e.t) }
       end
     end
   end

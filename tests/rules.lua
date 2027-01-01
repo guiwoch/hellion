@@ -39,6 +39,9 @@ T.done({
     T.has(found("s1", "slow key", { { 0, A }, { 400, A, B } }, { key(100, "x") })[1].text, "x: first change after 300 ms")
     T.eq(#found("s2", "slow key", { { 0, A }, { 120, A, B } }, { key(100, "x") }), 0)
     T.eq(#found("s3", "slow key", { { 0, A }, { 5000, A, B } }, { key(100, "x") }), 0)
+    -- Cursor-only move right after key must not false-positive on a later unrelated text frame
+    local rec = { frames = { { t = 0, lines = { [0] = A }, h = 1 }, { t = 400, lines = { [0] = B }, h = 1 } }, moves = { 105 }, events = { key(100, "j") } }
+    T.eq(#rules.run(rec, { "slow key" }), 0)
   end },
   { "waiting: answered late, never, and in time", function()
     local function q(t, n, id) return { s = "acp", t = t, n = n, d = { id = id, what = "rewind" } } end

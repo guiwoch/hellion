@@ -84,23 +84,40 @@ function M.run(path, opts, problems)
     n = function() jump(1) end, N = function() jump(-1) end,
     ["+"] = function() speed = math.min(16, speed * 2) draw() end, ["-"] = function() speed = math.max(1 / 64, speed / 2) draw() end,
   }
-  tty:read_start(function(_, data) for ch in (data or "q"):gmatch(".") do if keys[ch] then keys[ch]() end end end)
-  draw()
-  while not quit do
-    if playing and shots[i + 1] then
-      local wait = math.max(1, (shots[i + 1].t - shots[i].t) / speed)
-      local from = i
-      vim.wait(math.min(wait, 2000), function() return quit or not playing or i ~= from end, 1) -- (long pauses are cut to 2 s)
-      if playing and not quit and i == from then go(i + 1) end
-    else
-      if playing then playing = false draw() end
-      vim.wait(200, function() return quit or playing end, 5)
+  local ok, run_err = pcall(function()
+    tty:read_start(function(_, data)
+      local s, pos, n = data or "q", 1, #(data or "q")
+      while pos <= n do
+        if s:sub(pos, pos) == "\27" and pos < n and s:sub(pos + 1, pos + 1) == "[" then
+          local seq_end = s:find("[@-~]", pos + 2) or n
+          local code = s:sub(pos + 2, seq_end)
+          if code == "C" then keys.l() elseif code == "D" then keys.h() end
+          pos = seq_end + 1
+        else
+          local ch = s:sub(pos, pos)
+          if keys[ch] then keys[ch]() end
+          pos = pos + 1
+        end
+      end
+    end)
+    draw()
+    while not quit do
+      if playing and shots[i + 1] then
+        local wait = math.max(1, (shots[i + 1].t - shots[i].t) / speed)
+        local from = i
+        vim.wait(math.min(wait, 2000), function() return quit or not playing or i ~= from end, 1) -- (long pauses are cut to 2 s)
+        if playing and not quit and i == from then go(i + 1) end
+      else
+        if playing then playing = false draw() end
+        vim.wait(200, function() return quit or playing end, 5)
+      end
     end
-  end
-  tty:set_mode(0)
-  tty:close()
+  end)
+  pcall(function() tty:set_mode(0) end)
+  if not tty:is_closing() then tty:close() end
   out:write("\27[?25h\27[?1049l")
   out:flush()
+  if not ok then return nil, run_err end
   return true
 end
 

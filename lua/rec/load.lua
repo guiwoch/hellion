@@ -37,20 +37,24 @@ function M.walk(path, on)
   return head, list, bad
 end
 
--- { head, frames = { { t, lines = { [0] = … }, cur, mode, w, h } }, events, bad }
--- Screens equal to the one before are left out: only the cursor may have moved.
+-- { head, frames = { { t, lines = { [0] = … }, cur, mode, w, h } }, moves = { t, … }, events, bad }
+-- Screens equal to the one before are left out: only the cursor or mode may have moved (recorded in `moves`).
 function M.read(path)
-  local frames, last = {}, nil
+  local frames, moves, last = {}, {}, nil
   local head, list, bad = M.walk(path, function(t, g)
     local lines, same = g.lines(), last ~= nil and last.h == g.h
     if same then for y = 0, g.h - 1 do if lines[y] ~= last.lines[y] then same = false break end end end
-    if same then last.cur, last.mode = { g.cur[1], g.cur[2] }, g.mode return end
+    if same then
+      if last.cur[1] ~= g.cur[1] or last.cur[2] ~= g.cur[2] or last.mode ~= g.mode then moves[#moves + 1] = t end
+      last.cur, last.mode = { g.cur[1], g.cur[2] }, g.mode
+      return
+    end
     last = { t = t, lines = lines, cur = { g.cur[1], g.cur[2] }, mode = g.mode, w = g.w, h = g.h }
     frames[#frames + 1] = last
   end)
   if not head then return nil, list end
   local events = vim.tbl_filter(function(e) return e.s ~= "screen" end, list)
-  return { head = head, frames = frames, events = events, bad = bad, length = #list > 0 and list[#list].t or 0 }
+  return { head = head, frames = frames, moves = moves, events = events, bad = bad, length = #list > 0 and list[#list].t or 0 }
 end
 
 -- the screen that was up at time t, and its number

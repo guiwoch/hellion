@@ -98,6 +98,7 @@ end
 function cmd.rules() for _, r in ipairs(rules.list) do out(("%-9s %s"):format(r.name, r.about)) end end
 
 function cmd.show()
+  if not args[2] then fail("which recording?") end
   local t = time(args[3])
   if opt.color then
     local play, last = require("rec.play"), nil

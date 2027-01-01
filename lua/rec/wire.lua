@@ -34,6 +34,7 @@ function M.connect(socket, on)
   if state ~= true then return nil, "can't connect to " .. socket .. ": " .. tostring(state or "no answer") end
 
   function c.send(method, args, cb)
+    if c.closed or pipe:is_closing() then if cb then cb("connection closed") end return end
     last = last + 1
     answers[last] = cb
     pipe:write(vim.mpack.encode({ 0, last, method, args }))
