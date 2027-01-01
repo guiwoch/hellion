@@ -25,7 +25,7 @@ local function providers(root, home)
   return file
 end
 
--- What to open is in HELLION_SESSION, else HELLION_PROVIDER and HELLION_FOLDER (see hellion-next). Without a provider one is asked.
+-- What to open is in HELLION_SESSION, else HELLION_PROVIDER and HELLION_FOLDER (see bin/hellion). Without a provider one is asked.
 local function asked()
   local x = {}
   for _, k in ipairs({ "session", "provider", "folder" }) do
