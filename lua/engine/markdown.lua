@@ -206,7 +206,7 @@ local function line(L, s)
     local first = lead .. (find(bullet, "^%d") and bullet or "•") .. " "
     return wrapped(L, item, { first, L.style.bullet, #lead }, { (" "):rep(W.width(first)) }, L.base, L.room)
   end
-  if L.para then L.para = L.para .. " " .. s else L.para = s end
+  if L.para then L.para = L.para .. " " .. s else L.para = match(s, "^%s*(.*)$") end
 end
 
 function M.new(width, indent, data, styles)

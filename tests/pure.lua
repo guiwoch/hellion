@@ -34,6 +34,9 @@ T.done({
       T.eq((table.concat(got):gsub(" ", "")), (s:gsub(" ", "")))
     end
   end },
+  { "a tab is as wide as it is drawn", function()
+    T.eq({ wrap.width("a\tb"), wrap.width("\t"), wrap.width("ab") }, { 9, 8, 2 })
+  end },
   { "markdown: the parts", function()
     T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend\n> q\n\n| a | b |\n|--|--|\n| 1 | *2* |\n"),
       { "one two", "", "three", "• a", "• b", "", "", "x = 1", "", "", "T", "end", "▏ q", "", "a │ b", "──┼──", "1 │ 2" })

@@ -3,7 +3,11 @@ local M = {}
 local byte, find, sub = string.byte, string.find, string.sub
 local strwidth = vim.api.nvim_strwidth
 
-function M.width(s) if not find(s, "[\128-\255\t]") then return #s end return strwidth(s) end
+-- (a tab is counted from where the string starts, as its place in the row isn't known here)
+function M.width(s)
+  if not find(s, "[\128-\255\t]") then return #s end
+  return find(s, "\t", 1, true) and vim.fn.strdisplaywidth(s) or strwidth(s)
+end
 
 -- the most bytes of s[from..to] that fit in w cells, at least one character
 local function cut(s, from, to, w)
@@ -11,7 +15,7 @@ local function cut(s, from, to, w)
   while i <= to do
     local b = byte(s, i)
     local n = b < 0x80 and 1 or b < 0xE0 and 2 or b < 0xF0 and 3 or 4
-    local cw = b < 0x80 and 1 or strwidth(sub(s, i, i + n - 1))
+    local cw = b < 0x80 and b ~= 9 and 1 or M.width(sub(s, i, i + n - 1))
     if used + cw > w and i > from then break end
     used, i = used + cw, i + n
   end
