@@ -7,7 +7,7 @@ local V = {}
 V.__index = V
 
 -- only what the rows depend on. Numbers, signs, the cursor's line …: whoever opens the window decides
-local LOOK = { wrap = false, foldenable = false, list = false, scrolloff = 0, sidescrolloff = 0 }
+local LOOK = { wrap = false, foldenable = false, list = false, sidescrolloff = 0 }
 
 local function width(win) return api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff end
 
@@ -178,9 +178,20 @@ local function find(self, s)
   end
 end
 
+-- 'scrolloff': the rows nvim keeps between the cursor and the window's edge. Where a frame puts both, it has nothing to correct.
+local function off(win, h)
+  local so = vim.wo[win].scrolloff
+  return math.min(so < 0 and vim.go.scrolloff or so, math.floor((h - 1) / 2))
+end
+local function clear(frame, h, total, so)
+  local bottom = frame.top + h - 1
+  return math.max(frame.top > 1 and frame.top + so or 1, math.min(frame.line, bottom < total and bottom - so or total))
+end
+
 -- after: where the window should look
 function V:settle(frame)
   local h, total = api.nvim_win_get_height(self.win), math.max(1, self:total())
+  local so = off(self.win, h)
   local k = self.kept
   local g = self.goal
   if g then
@@ -192,12 +203,14 @@ function V:settle(frame)
         frame.top = math.max(1, math.min(find(self, k.top) or 1, total))
         frame.line = math.min(total, self.gate:to_window(self.flow:first(n) + math.min(g.i, L.n) - 1) + 1)
         frame.col, frame.jump = g.col, true
-        if frame.line < frame.top then frame.top = frame.line elseif frame.line >= frame.top + h then frame.top = frame.line - h + 1 end
+        if frame.line < frame.top + so then frame.top = math.max(1, frame.line - so)
+        elseif frame.line > frame.top + h - 1 - so then frame.top = math.max(frame.top, math.min(frame.line + so, math.max(total, frame.top + h - 1)) - h + 1) end
         return
       end
       frame.line = math.min(total, self.gate:to_window(self.flow:first(n)) + 1)
       frame.top = g.at == "centre" and frame.line - math.floor(h / 2) or g.at == "bottom" and frame.line - h + 1 or frame.line
       frame.top, frame.col, frame.jump = math.max(1, frame.top), 0, true
+      frame.line = clear(frame, h, total, so)
       return
     end
   end
@@ -212,6 +225,7 @@ function V:settle(frame)
   -- the cursor's thing went off the screen: the cursor keeps its place on it instead
   if line < frame.top or line >= frame.top + h then line = frame.top + k.off end
   frame.line = math.max(1, math.min(line, total))
+  frame.line = clear(frame, h, total, so)
 end
 
 -- look at a node; at: "top" (default), "centre", "bottom"; without a node "end".

@@ -316,6 +316,18 @@ T.done({
     same(v)
     T.eq(d.content.nodes.a.data.keys, nil)
   end },
+  { "the numbers get wider: rows are laid out for what is left, with nobody asking", function()
+    fresh()
+    vim.wo.number, vim.wo.numberwidth, vim.wo.signcolumn = true, 1, "no"
+    local d = E.new() local v = d:view({})
+    for i = 1, 9 do d:apply({ { set = "r" .. i, kind = "text", text = "row" } }) end
+    vim.wait(60) vim.cmd.redraw() vim.wait(60)
+    local w = v.flow.width
+    d:apply({ { set = "r10", kind = "text", text = "row" } })
+    vim.wait(60) vim.cmd.redraw() vim.wait(60)
+    T.eq(v.flow.width, w - 1)
+    vim.wo.number, vim.wo.numberwidth = false, 4
+  end },
   { "random changes in a window: still, right, and without an error", function()
     vim.v.errmsg = ""
     for seed = 1, 10 do
@@ -339,6 +351,33 @@ T.done({
       end
       all(d) same(v)
     end
+    T.eq(vim.v.errmsg, "")
+  end },
+  { "the same with rows kept between the cursor and the edge", function()
+    vim.v.errmsg = ""
+    vim.go.scrolloff = 4
+    for seed = 11, 16 do
+      local r, state = T.rng(seed + 100), {}
+      local d, v = doc({ follow = seed % 2 == 0 })
+      for step = 1, 40 do
+        if v:total() > 0 and r(3) == 1 then
+          api.nvim_win_set_cursor(v.win, { r(v:total()), 0 }) vim.cmd("normal! " .. ({ "zt", "zz", "zb" })[r(3)]) vim.cmd.redraw()
+        end
+        local follow = v.follow and fn.line(".") >= v:total()
+        local n, i = v.flow:at(v.gate:to_flow(top(v) - 1))
+        local ch, what = T.change(r, d.content, state)
+        d:apply(ch, seed > 5 and ({ "roll", "swap", "join", "come" })[r(5)] or nil) frame(d)
+        if seed > 5 and r(2) == 1 then for _ = 1, 40 do frame(d) end end
+        local L = n and not n.gone and v.flow:laid(n)
+        if follow then T.eq(top(v), math.max(1, v:total() - 29), ("seed %d step %d kind %d: end"):format(seed, step, what))
+        elseif L and i >= 1 and i <= L.n then
+          local m, k = v.flow:at(v.gate:to_flow(top(v) - 1))
+          T.eq({ m.id, k }, { n.id, i }, ("seed %d step %d kind %d: moved"):format(seed, step, what))
+        end
+      end
+      all(d) same(v)
+    end
+    vim.go.scrolloff = 0
     T.eq(vim.v.errmsg, "")
   end },
   { "by itself: the first change at once, then no more than a frame per tick, then rest", function()

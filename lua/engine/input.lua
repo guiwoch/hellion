@@ -2,18 +2,18 @@
 local I = {}
 I.__index = I
 
--- at(): the node under the cursor, the mark of its row there, the column. opts: keys { lhs = action } for the whole window, on(event)
+-- at(): the node under the cursor, the mark of its row there, the column. opts: keys { lhs = action } for the whole window, says { action = what it does } for key help, on(event)
 function I.new(buf, at, opts)
-  local self = setmetatable({ buf = buf, at = at, keys = opts.keys or {}, on = opts.on, known = {} }, I)
+  local self = setmetatable({ buf = buf, at = at, keys = opts.keys or {}, on = opts.on, says = opts.says or {}, known = {} }, I)
   self:learn(self.keys)
   return self
 end
 
 function I:learn(keys)
-  for lhs in pairs(keys or {}) do
+  for lhs, action in pairs(keys or {}) do
     if not self.known[lhs] then
       self.known[lhs] = true
-      vim.keymap.set("n", lhs, function() self:press(lhs) end, { buffer = self.buf, nowait = true })
+      vim.keymap.set("n", lhs, function() self:press(lhs) end, { buffer = self.buf, nowait = true, desc = self.says[action] })
     end
   end
 end

@@ -6,6 +6,7 @@ P.__index = P
 local ns, margins = api.nvim_create_namespace("engine"), api.nvim_create_namespace("engine.margins")
 local by_win = {}
 
+-- on_beside (a field): told when what nvim draws beside the rows has another width
 -- look(first, last) -> { [row] = { spans, tints, over, guides } }
 --   spans, tints: { from, to, highlight, … } in bytes, to = -1: the row's end
 --   over, guides: { column, text, highlight, … }, drawn over the row
@@ -90,11 +91,21 @@ local function above(buf, r, list)
   end
 end
 
+-- (nvim knows how wide the numbers and signs beside the rows are only once it has drawn them)
+local seen = {}
 api.nvim_set_decoration_provider(ns, {
+  on_end = function()
+    for i, p in ipairs(seen) do
+      seen[i] = nil
+      local x = vim.fn.getwininfo(p.win)[1]
+      if x and p.beside ~= x.textoff then p.beside = x.textoff if p.on_beside then vim.schedule(p.on_beside) end end
+    end
+  end,
   on_win = function(_, win, buf, top, bot)
     local p = by_win[win]
     if not p or p.buf ~= buf then return false end
     p.drawn = p.look(top, bot + 1)
+    seen[#seen + 1] = p
   end,
   on_range = function(_, win, buf, first, _, last)
     local drawn = by_win[win].drawn

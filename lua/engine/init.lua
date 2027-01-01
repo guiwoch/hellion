@@ -33,6 +33,7 @@ function D:view(opts)
   local v = view.new(self.content, opts or {})
   for _, n in pairs(self.content.nodes) do v.input:learn(n.data.keys) end
   self.views[#self.views + 1] = v
+  v.painter.on_beside = function() self:wake() end
   all[self] = true
   self:wake()
   return v
