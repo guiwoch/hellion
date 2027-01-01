@@ -52,6 +52,22 @@ function P:paint(frame)
   end
 end
 
+-- all rows on screen, drawn again
+function P:again()
+  local a = vim.fn.getwininfo(self.win)[1]
+  api.nvim__redraw({ win = self.win, range = { a.topline - 1, math.min(a.botline, math.max(1, self.rows)) }, valid = true, flush = false })
+end
+
+-- hidden: something drawn stands for the cursor
+local cursor
+function P.hide(hidden)
+  if hidden and not cursor then
+    cursor = vim.o.guicursor
+    api.nvim_set_hl(0, "EngineHidden", { blend = 100, nocombine = true })
+    vim.o.guicursor = "a:EngineHidden"
+  elseif not hidden and cursor then vim.o.guicursor, cursor = cursor, nil end
+end
+
 local ids = {}
 local function id(name)
   local x = ids[name]

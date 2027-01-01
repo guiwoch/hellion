@@ -37,12 +37,18 @@ Fields every node knows: `text`, `open`, `hidden`, `gap` (empty rows above), `ke
 `indent` (cells further in than what it is under), `guide` (`{ text, highlight, cells further in }`: a line beside
 all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: new text doesn't fade in).
 
-`doc:reveal(view, id, "top"|"centre"|"bottom")`, `doc:to_end(view)`, `doc:text(id)`,
+`doc:apply(changes, how)`: how rows that come and go do so: the name of a move (`roll`, `swap`, `come`, `join`), or
+`{ rows = move, change = move or tint }`, `change` being for a node's own rows. A change may say it itself: `how = …`.
+
+`doc:reveal(view, id, "top"|"centre"|"bottom")`, `doc:go(view, id)` (only the cursor), `doc:to_end(view)`, `doc:text(id)`,
+`doc:step(view, 1|-1, name)` (to the next node with `stop = name`), `doc:out(view)`, `doc:back(view)` (select what one is in, and in again),
 `require("engine").at(win)`.
 
 ## Extend
 
-    engine.blocks.add("meter", function(data, text, width, indent) return rows, spans end)
+    engine.blocks.add("meter", function(data, text, width, indent) return rows, spans end) -- and more: blocks.lua
+    engine.motion.moves.zoom = { ms = 200, at = function(progress) return { old = 0, new = 1, level = progress } end }
+    engine.motion.beats.dot = { at = function(now, text, argument) return "Search" end }
     engine.motion.tints.flash = { ms = 200, at = function(progress) return "Search" end }
     engine.motion.paces.slow = function(waiting, ms) return bytes end
 
@@ -55,7 +61,9 @@ all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: 
 | content | the tree; the only place content lives |
 | blocks, markdown, row, wrap | a node and a width -> rows |
 | flow | all rows at one width; which row is whose |
-| motion, tinting | what time does to rows |
+| motion, tinting | what time does to how rows look |
+| gate | rows that come and go over time: between the flow and the window |
+| text, levels | what is copied; which level is selected |
 | view | where a window looks, what stays still |
 | painter | the only one that writes; knows rows, not nodes |
 | input | keys -> actions |
@@ -64,5 +72,5 @@ all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: 
 Who may use whom, and who may touch windows, is written in `tests/structure.lua`, which fails
 when it isn't so. How things look (indents, guides, colours) comes from outside, never from here.
 
-`tests/run.sh` runs everything in about two seconds; `tests/bench.lua` checks the speed limits.
+`tests/run.sh` runs everything in about five seconds; `tests/bench.lua` checks the speed limits.
 Needs nvim 0.12.

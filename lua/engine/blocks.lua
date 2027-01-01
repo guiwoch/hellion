@@ -1,17 +1,19 @@
 -- Kinds of content. A kind is one of
---   function(data, text, width, indent) -> rows, spans, over, lead      laid out whole
+--   function(data, text, width, indent) -> rows, spans, over, lead, join, marks      laid out whole
 --   { new = f(width, indent, data, styles), feed = f(state, text) }   grows; a state has text, spans, over, n
 -- rows: strings: what gets copied. spans[i]: { from, to, highlight, … } in bytes, 0-based, or nil.
 -- over[i]: { column, text, highlight, … }, drawn over the row and beyond its end, never copied. For a highlight,
 -- { beat, argument, rest = highlight }: as time has it (motion.beats).
 -- A row's margin is not in it: no cursor gets there. It is `indent` cells wide, and lead[i] more when given; what is
 -- seen in it is drawn by `over`, whose columns count from the window's edge.
+-- join[i]: row i goes on from the one before (B.join): they are copied as one line; or is not copied at all (B.NOT).
+-- marks[i]: anything the kind wants known of that row: a key pressed there tells it.
 local W, R = require("engine.wrap"), require("engine.row")
 local B = { kinds = {}, styles = {} } -- (styles: name -> how markdown looks, see markdown.lua)
 B.kinds.markdown = require("engine.markdown")
 
 -- for whoever writes a kind (see wrap.lua and row.lua)
-B.cut, B.edge = R.cut, R.edge
+B.cut, B.edge, B.join, B.NOT = R.cut, R.edge, R.join, R.NOT
 B.wrap, B.wrap_code, B.width, B.inline, B.colours = W.wrap, W.code, W.width, require("engine.inline").read, require("engine.code")
 
 function B.add(name, kind) B.kinds[name] = kind end
@@ -73,7 +75,7 @@ B.kinds.text = function(data, text, width, indent)
     if p[1] ~= "" then vim.list_extend(all, { #s, #s + #p[1], p[2] }) s = s .. p[1] end
   end
   s = s:gsub("\n", " ")
-  local hang, room, rows, spans = data.hang or 0, width - indent - (data.margin or 0), {}, {}
+  local hang, room, rows, spans, join = data.hang or 0, width - indent - (data.margin or 0), {}, {}, {}
   local p = W.wrap(s, math.max(1, room))
   if hang > 0 and #p > 2 then -- (the others are narrower)
     local from = p[3] - 1
@@ -85,8 +87,9 @@ B.kinds.text = function(data, text, width, indent)
     local lead = i > 1 and (" "):rep(hang) or ""
     rows[#rows + 1] = lead .. s:sub(p[i], p[i + 1])
     spans[#rows] = R.cut(all, p[i] - 1, p[i + 1], #lead, {})
+    join[#rows] = i > 1 and R.join(s:sub(p[i - 1] + 1, p[i] - 1), #lead) or nil
   end
-  return rows, spans
+  return rows, spans, nil, nil, join
 end
 
 -- markdown with something at the left of every row: band = { text, highlight }
@@ -99,7 +102,7 @@ B.kinds.quote = function(data, text, width, indent)
     L.lead[i] = w + (L.lead[i] or 0)
     if band[2] then L.over[i] = vim.list_extend({ indent, band[1], band[2] }, L.over[i] or {}) end
   end
-  return L.text, L.spans, L.over, L.lead
+  return L.text, L.spans, L.over, L.lead, L.join
 end
 
 local function rows(colour)
@@ -128,9 +131,9 @@ function B.layout(n, text, width)
       kind.feed(L, text)
       return L
     end
-    local t, s, o, lead = kind(n.data, text, width, indent)
+    local t, s, o, lead, join, marks = kind(n.data, text, width, indent)
     for i = 1, #t do if t[i]:find("\n", 1, true) then error("a row with a line break", 0) end end
-    return { text = t, spans = s or {}, over = o or {}, lead = lead, n = #t }
+    return { text = t, spans = s or {}, over = o or {}, lead = lead, join = join, marks = marks, n = #t }
   end
   local ok, L = pcall(run)
   if not ok then

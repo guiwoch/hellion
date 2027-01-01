@@ -229,6 +229,57 @@ T.done({
     frame(d, 100) T.eq(fn.screenattr(1, 1), a)
     m.on, m.tints.done, m.beats.dot, m.beats.clock = true, nil, nil, nil
   end },
+  { "what is copied: a line of many rows is one, empty rows are empty, signs in the margin are not there", function()
+    local long = "one two three four five six seven eight nine ten eleven twelve"
+    local code = "local a_rather_long_name = another_long_name(with, some, arguments)"
+    local d, v = doc({}, { { set = "h", kind = "line", text = "head", guide = { "│", "EngineGuide" }, indent = 2 },
+      { set = "a", under = "h", indent = 2, kind = "markdown", margin = 60, text = long .. "\n\n- " .. long .. "\n\n> " .. long .. "\n\n```\n" .. code .. "\n```\nend" },
+      { set = "t", kind = "text", margin = 60, hang = 2, indent = 2, parts = { { "x ", "EngineBold" }, { long, "EngineText" } } } })
+    all(d)
+    vim.cmd('normal! ggVG"ay')
+    T.eq(fn.getreg("a", 1, true), { "head", long, "", "- " .. long, "", long, "", code, "", "end", "x " .. long })
+    vim.cmd('normal! 2Gwvj0"by') -- (from within a row to within the next)
+    T.eq(fn.getreg("b", 1, true), { long:sub(5, (api.nvim_buf_get_lines(v.buf, 1, 2, true)[1]):len() + 2) })
+    vim.cmd('normal! 2Gyy') T.eq(fn.getreg('"'), api.nvim_buf_get_lines(v.buf, 1, 2, true)[1] .. "\n")
+  end },
+  { "{ and } stop at empty rows, though those hold a space", function()
+    local d = doc({}, { { set = "a", indent = 2, kind = "markdown", text = "one\n\ntwo\n- x\n\nthree" } }) all(d)
+    local at = {}
+    for i, k in ipairs({ "}", "}", "}", "{", "{", "{", "2}" }) do api.nvim_feedkeys(k, "x", false) at[i] = fn.line(".") end
+    T.eq(at, { 2, 5, 6, 5, 2, 1, 5 })
+    vim.cmd("normal! gg") api.nvim_feedkeys('"cy}', "x", false)
+    T.eq(fn.getreg("c", 1, true), { "one" })
+  end },
+  { "levels: out to what one is in, its line lit, and back to where it began; leaving it ends it", function()
+    local cursor = vim.o.guicursor
+    local d, v = doc({}, { { set = "w", kind = "line", text = "work", guide = { "│", "EngineGuide" } }, { set = "c", under = "w", indent = 2, kind = "line", text = "call", guide = { "┊", "EngineGuide" } },
+      { set = "o", under = "c", indent = 2, kind = "code", text = "1\n2\n3" }, { set = "z", kind = "line", text = "after" } }) all(d)
+    local function at(l, c) api.nvim_win_set_cursor(v.win, { l, c }) api.nvim_exec_autocmds("CursorMoved", { buffer = v.buf }) vim.cmd.redraw() end
+    at(4, 0) local plain = { fn.screenattr(4, 1), fn.screenattr(4, 3) }
+    assert(d:out(v)) vim.cmd.redraw()
+    T.eq(v:node().id, "c") assert(vim.o.guicursor ~= cursor, "two cursors")
+    assert(fn.screenattr(4, 3) ~= plain[2] and fn.screenattr(3, 3) ~= plain[2] and fn.screenattr(4, 3) ~= fn.screenattr(3, 3)) T.eq(fn.screenattr(4, 1), plain[1])
+    at(5, 0) T.eq(v:node().id, "c")
+    assert(d:out(v)) vim.cmd.redraw() T.eq(v:node().id, "w") assert(fn.screenattr(5, 1) ~= plain[1]) T.eq(fn.screenattr(3, 3), plain[2])
+    d:apply({ { set = "c", open = false } }, "roll") all(d)
+    T.eq(v:node().id, "w")
+    T.eq(d:back(v), {}) T.eq(v:node().id, "c")
+    T.eq(d:back(v), { "c" }) d:apply({ { set = "c", open = true } }) all(d)
+    T.eq(api.nvim_win_get_cursor(v.win), { 4, 0 }) T.eq({ v:node().id, vim.o.guicursor }, { "o", cursor })
+    T.eq(d:back(v), false)
+    at(4, 0) d:out(v) at(6, 0) T.eq({ v:node().id, vim.o.guicursor }, { "z", cursor })
+    at(1, 0) T.eq(d:out(v), false) at(3, 0) at(4, 0) d:out(v) vim.cmd("vsplit | enew") T.eq(vim.o.guicursor, cursor)
+  end },
+  { "steps from one thing to the next of its sort", function()
+    local d, v = doc({}, {}) local c = session(3, true) for _, x in ipairs(c) do if x.kind == "quote" then x.stop = "q" end end
+    d:apply(c) all(d)
+    local function go(by) local ok = d:step(v, by, "q") all(d) return ok and v:node().id end
+    api.nvim_win_set_cursor(v.win, { 2, 0 })
+    T.eq({ go(1), go(1), go(1) }, { "t2", "t3", false })
+    local w = fn.line(".") T.eq(w, v:row_of(d.content.nodes.t3)) assert(w >= top(v) and w < top(v) + 30)
+    T.eq({ go(-1), go(-1), go(-1) }, { "t2", "t1", false })
+    vim.cmd("normal! G") T.eq(go(-1), "t3")
+  end },
   { "keys: told by node, the closest one that knows the key; others do what they always do", function()
     local got = {}
     local d, v = doc({ keys = { q = "close" }, on = function(e) got[#got + 1] = e.action .. " " .. tostring(e.node) end }, session(1, true)) all(d)

@@ -55,13 +55,14 @@ local function indent(self, n)
   if was ~= n.indent then for _, k in ipairs(n.kids) do indent(self, k) end end
 end
 
--- the lines drawn beside a node by what it is under: { column, text, highlight, … }
-function C.guides(n)
+-- The lines drawn beside a node by what it is under: { column, text, highlight, … }. lit, its: the lines of node
+-- `lit` have highlight `its`.
+function C.guides(n, lit, its)
   local out
   local p = n.parent
   while p and p.parent do
     local g = p.data.guide
-    if g then out = out or {} vim.list_extend(out, { p.indent + (g[3] or 0), g[1], g[2] }) end
+    if g then out = out or {} vim.list_extend(out, { p.indent + (g[3] or 0), g[1], p == lit and its or g[2] }) end
     p = p.parent
   end
   return out

@@ -1,8 +1,8 @@
--- Keys in one window, by node. Never acts, only tells: { action, node, data, key }.
+-- Keys in one window, by node. Never acts, only tells: { action, node, data, key, mark, col }. When told `false`, the key does what it always does.
 local I = {}
 I.__index = I
 
--- at(): the node under the cursor. opts: keys { lhs = action } for the whole window, on(event)
+-- at(): the node under the cursor, the mark of its row there, the column. opts: keys { lhs = action } for the whole window, on(event)
 function I.new(buf, at, opts)
   local self = setmetatable({ buf = buf, at = at, keys = opts.keys or {}, on = opts.on, known = {} }, I)
   self:learn(self.keys)
@@ -20,13 +20,13 @@ end
 
 -- the closest node that knows the key, then the window, then what nvim does with it
 function I:press(lhs)
-  local n = self.at()
+  local n, mark, col = self.at()
   local x = n
   while x and x.parent and not (x.data.keys and x.data.keys[lhs]) do x = x.parent end
   local own = x and x.parent and x.data.keys[lhs]
   local action = own or self.keys[lhs]
   if not action then return vim.api.nvim_feedkeys(vim.keycode(lhs), "n", false) end
   n = own and x or n
-  if self.on then self.on({ action = action, node = n and n.id, data = n and n.data, key = lhs }) end
+  if self.on and self.on({ action = action, node = n and n.id, data = n and n.data, key = lhs, mark = mark, col = col }) == false then vim.api.nvim_feedkeys(vim.v.count > 0 and vim.v.count .. vim.keycode(lhs) or vim.keycode(lhs), "n", false) end
 end
 return I

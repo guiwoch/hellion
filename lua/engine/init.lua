@@ -42,6 +42,13 @@ end
 function D:reveal(v, id, at) v:aim(id, at) self:wake() end
 function D:to_end(v) v:aim(nil, "end") self:wake() end
 
+-- the cursor to a node's first row, with the next frame that has it; the window follows only if it must
+function D:go(v, id) v.goal = { id = id, at = "cursor", i = 1, col = 0 } self:wake() end
+-- The cursor to the next or former (by 1 or -1) node with this `stop`; to the next level out, or in again (see view.lua)
+function D:step(v, by, stop) local found = v:step(by, stop) self:wake() return found end
+function D:out(v) return v:out() end
+function D:back(v) local shut = v:back() self:wake() return shut end
+
 function D:text(id) local n = self.content.nodes[id] return n and content.text(n) end
 
 -- One frame. now: ms. Returns: is quiet work left; when something moves, in how many ms it wants the next one.

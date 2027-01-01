@@ -36,7 +36,7 @@ function M.setup()
   shades = {}
   local function set(n, x) x.default = true vim.api.nvim_set_hl(0, n, x) end
   for n, l in pairs({ Text = "Normal", Faint = "Comment", Title = "Title", Block = "String", Code = "Special", Link = "Underlined",
-    Added = "Added", Removed = "Removed", Error = "DiagnosticError", Band = "Special", Guide = "NonText" }) do set("Engine" .. n, { link = l }) end
+    Added = "Added", Removed = "Removed", Error = "DiagnosticError", Band = "Special", Guide = "NonText", Lit = "Special", Cursor = "Cursor" }) do set("Engine" .. n, { link = l }) end
   set("EngineBold", { bold = true })
   set("EngineItalic", { italic = true })
   local n = vim.api.nvim_get_hl(0, { name = "Normal", link = false })

@@ -1,4 +1,5 @@
 -- One window on a content: where it looks and what stays still. Reads the window, never writes it.
+local levels, text = require("engine.levels"), require("engine.text")
 local flow, gate, painter, tinting, input = require("engine.flow"), require("engine.gate"), require("engine.painter"), require("engine.tinting"), require("engine.input")
 local api = vim.api
 local BEAT = require("engine.motion").BEAT
@@ -34,20 +35,34 @@ function V.new(content, opts)
     v.tinting:forget(n)
     if type(content.how) == "table" then v.tinting:flash(n, was, content.how.change) end
   end
-  v.input = input.new(v.buf, function() return v:node() end, opts)
+  v.input = input.new(v.buf, function()
+    local n, i = v:here()
+    local marks = n and v.flow:laid(n).marks
+    return v:node(), marks and marks[i], api.nvim_win_get_cursor(v.win)[2]
+  end, opts)
+  v.levels = levels.new()
+  text.attach(v.buf, function(row)
+    local n, i = v.flow:at(v.gate:to_flow(row))
+    local join = n and v.flow:laid(n).join
+    return join and join[i]
+  end)
+  api.nvim_create_autocmd({ "CursorMoved", "WinEnter", "WinLeave", "BufLeave" }, { buffer = v.buf, callback = function(e) v:moved(e.event) end })
   return v
 end
 
 function V:alive() return api.nvim_win_is_valid(self.win) and api.nvim_win_get_buf(self.win) == self.buf end
-function V:close() self.flow:close() self.painter:close() end
-function V:node() return (self.flow:at(self.gate:to_flow(api.nvim_win_get_cursor(self.win)[1] - 1))) end
+function V:close() self.painter.hide(false) self.flow:close() self.painter:close() end
+function V:node()
+  return self.levels:node() or (self:here())
+end
+function V:here() return self.flow:at(self.gate:to_flow(api.nvim_win_get_cursor(self.win)[1] - 1)) end
 function V:total() return self.flow:total() + self.gate:extra() end
 
 -- fn(row, look) for n rows of the flow from a on, the first being row `at`
 function V:rows(a, b, at, fn)
-  local guides = {}
+  local guides, lit = {}, self.levels and self.levels:node()
   self.flow:each(a, b, function(n, i, r)
-    if guides[n] == nil then guides[n] = self.content.guides(n) or false end
+    if guides[n] == nil then guides[n] = self.content.guides(n, lit, "EngineLit") or false end
     local L = self.flow:laid(n)
     fn(at + r - a, { spans = L.spans[i], over = tinting.beaten(L.over[i], self.now) or L.over[i], tints = self.tinting:spans(n, i),
       guides = guides[n] or nil, len = #(L.text[i] or "") })
@@ -68,8 +83,56 @@ function V:look(a, b)
       out[r] = x
     end)
   end, function(x, w, R, i) out[w] = tinting.faded(x, R.edge and i == R.ghost and R.ghost < #R.looks and R.edge or R.level) end)
+  local line = self.beside and out[self.beside]
+  if line and line.guides then line.guides = self.content.guides(self:here(), self.levels:node(), "EngineCursor") end
   return out
 end
+
+-- the cursor went somewhere by itself, or a level was selected: the lines beside are lit, one piece of them is the cursor
+function V:moved(event)
+  local was, lit = self.beside, self.levels:node()
+  local inside = self.levels:moved((self:here()))
+  self.beside = inside and api.nvim_get_current_win() == self.win and event ~= "WinLeave" and event ~= "BufLeave" and api.nvim_win_get_cursor(self.win)[1] - 1 or nil
+  self.painter.hide(self.beside ~= nil)
+  if was ~= self.beside or lit ~= self.levels:node() or not event then self.painter:again() end
+end
+
+-- to the next level out. False when there is none, or the cursor isn't at its row's start.
+function V:out()
+  local n, i = self:here()
+  local col = api.nvim_win_get_cursor(self.win)[2]
+  if not self.levels:node() and col > 0 or not self.levels:out(n, i, col) then return false end
+  self:moved()
+  return true
+end
+-- and in again. False when none is selected, else the ids of what has to be opened for it.
+function V:back()
+  local shut, from = self.levels:back()
+  if not shut then return false end
+  if from then self.goal = { id = from.n.id, at = "cursor", i = from.i, col = from.col } end
+  self:moved()
+  return shut
+end
+
+-- to the next (by 1) or the one before (by -1) of the nodes with this `stop`; false when there is none
+function V:step(by, stop)
+  local here, found, seen = self:here(), nil, false
+  local function walk(n)
+    for _, k in ipairs(n.kids) do
+      if self.flow:laid(k) then
+        if k == here then seen = true if by < 0 then return true end
+        elseif k.data.stop == stop and not k.hidden and (by < 0 or seen) then found = k if by > 0 then return true end end
+        if k.open and walk(k) then return true end
+      end
+    end
+  end
+  walk(self.content.root)
+  if by < 0 and here and here.data.stop == stop and self:row_of(here) < api.nvim_win_get_cursor(self.win)[1] then found = here end
+  if not found then return false end
+  self.goal = { id = found.id, at = "cursor", i = 1, col = 0 }
+  return true
+end
+function V:row_of(n) return self.gate:to_window(self.flow:first(n)) + 1 end
 
 -- what on screen beats, as one value: another one means it looks different now
 function V:beats(a, b)
@@ -124,6 +187,13 @@ function V:settle(frame)
     local L = n and self.flow:laid(n)
     if L then
       self.goal = nil
+      if g.at == "cursor" then -- (only the cursor goes there; the window follows if it must)
+        frame.top = math.max(1, math.min(find(self, k.top) or 1, total))
+        frame.line = math.min(total, self.gate:to_window(self.flow:first(n) + math.min(g.i, L.n) - 1) + 1)
+        frame.col, frame.jump = g.col, true
+        if frame.line < frame.top then frame.top = frame.line elseif frame.line >= frame.top + h then frame.top = frame.line - h + 1 end
+        return
+      end
       frame.line = math.min(total, self.gate:to_window(self.flow:first(n)) + 1)
       frame.top = g.at == "centre" and frame.line - math.floor(h / 2) or g.at == "bottom" and frame.line - h + 1 or frame.line
       frame.top, frame.col, frame.jump = math.max(1, frame.top), 0, true

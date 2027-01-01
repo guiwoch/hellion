@@ -4,8 +4,8 @@ local MAY = {
   wrap = {}, row = { "wrap" }, inline = {}, code = {}, markdown = { "wrap", "row", "inline", "code" }, blocks = { "wrap", "row", "markdown", "inline", "code" },
   content = {}, flow = { "blocks", "content" },
   motion = {}, gate = { "motion" }, tinting = { "motion", "theme" }, theme = { "motion" },
-  painter = {}, input = {}, report = {}, scheduler = {},
-  view = { "flow", "gate", "motion", "painter", "tinting", "input" },
+  painter = {}, input = {}, levels = {}, text = {}, report = {}, scheduler = {},
+  view = { "levels", "text", "flow", "gate", "motion", "painter", "tinting", "input" },
   init = { "content", "motion", "scheduler", "report", "view", "theme", "blocks" },
 }
 -- what each may ask of nvim; nothing listed: only text width and plain helpers
@@ -34,7 +34,7 @@ T.done({
     end
   end },
   { "only the painter writes", function() none(names, WRITES, { "painter" }) end },
-  { "only view and painter know windows", function() none(names, WINDOWS, { "view", "painter", "init" }) end },
+  { "only view and painter know windows", function() none(names, WINDOWS, { "view", "painter", "init", "text" }) end },
   { "time is handed in", function() none(names, TIME, { "scheduler", "flow", "report" }) end }, -- (flow: how long it has worked)
   { "looks come from outside", function() -- (all it may draw by itself: "…" where something was cut)
     for _, n in ipairs(names) do local s = code(n):gsub("…", "") assert(not s:find("[\128-\255]"), n .. " has signs of its own") end

@@ -1,7 +1,7 @@
 -- Markdown that grows. Rows once finished are never laid out again; only the open
 -- paragraph or table is.
 --
--- A state has text, spans, over, lead by row (see blocks.lua) and n, how many. done: how many
+-- A state has text, spans, over, lead, join by row (see blocks.lua) and n, how many. done: how many
 -- of them are final. The look is data.style, by name (blocks.styles); data.base: the
 -- highlight of plain text; data.live: more is coming.
 local W, R, inline, colours = require("engine.wrap"), require("engine.row"), require("engine.inline"), require("engine.code")
@@ -13,9 +13,9 @@ M.plain = { text = "EngineText", bold = "EngineBold", italic = "EngineItalic", b
   -- the signs: of a list, beside a quote, a rule's, between a table's columns and where its lines cross; further: cells a line of code goes in when it goes on
   signs = { bullet = "-", quote = "| ", rule = "-", column = " | ", cross = "-+-" }, further = 0 }
 
-local function push(L, row, spans, over, lead)
+local function push(L, row, spans, over, lead, join)
   local n = L.n + 1
-  L.n, L.text[n], L.spans[n], L.over[n], L.lead[n] = n, row, spans, over, lead
+  L.n, L.text[n], L.spans[n], L.over[n], L.lead[n], L.join[n] = n, row, spans, over, lead, join
 end
 
 -- `first` before the first row, `rest` before the others: { text, highlight } each. bar: drawn in the margin of all
@@ -35,7 +35,7 @@ local function wrapped(L, s, first, rest, base, room, bar)
       cut[n + 1], cut[n + 2], cut[n + 3] = math.max(spans[j], a) + off - a, math.min(spans[j + 1], b) + off - a, spans[j + 2]
       j = j + 3
     end
-    push(L, lead[1] .. sub(s, r[i], r[i + 1]), cut, bar and { L.indent, bar, base }, bar and W.width(bar))
+    push(L, lead[1] .. sub(s, r[i], r[i + 1]), cut, bar and { L.indent, bar, base }, bar and W.width(bar), i > 1 and R.join(sub(s, r[i - 1] + 1, r[i] - 1), off) or nil)
   end
 end
 local NONE = { "" }
@@ -44,11 +44,11 @@ local function gap(L) if L.gap then push(L, "") L.gap = false end end
 local function want_gap(L) L.gap = L.n > 0 end
 
 -- one row of a block of code, its band to the right edge, a label at its end
-local function banded(L, s, hl, label)
+local function banded(L, s, hl, label, join)
   local band = L.style.block
   local spans = band and s ~= "" and { 0, #s, band } or {}
   if hl then vim.list_extend(spans, hl) end
-  push(L, s, spans, R.edge(L.indent + W.width(s), L.indent + L.room, band, label and { { label, L.style.lang } }))
+  push(L, s, spans, R.edge(L.indent + W.width(s), L.indent + L.room, band, label and { { label, L.style.lang } }), nil, join)
 end
 
 -- a line of code, in as many rows as it needs
@@ -57,7 +57,7 @@ local function code(L, s, hl)
   local p = W.code(s, L.room, further)
   for i = 1, #p, 2 do
     local lead = i > 1 and (" "):rep(further) or ""
-    banded(L, lead .. sub(s, p[i] + 1, p[i + 1]), hl and #p > 2 and R.cut(hl, p[i], p[i + 1], #lead, {}) or hl)
+    banded(L, lead .. sub(s, p[i] + 1, p[i + 1]), hl and #p > 2 and R.cut(hl, p[i], p[i + 1], #lead, {}) or hl, nil, i > 1 and R.join("", #lead) or nil)
   end
 end
 
@@ -153,7 +153,7 @@ local function line(L, s)
   if f then
     if find(s, "^%s*" .. f.mark) then
       if f.lang ~= "" and #f.body > 0 then recolour_fence(L) end
-      banded(L, "")
+      banded(L, "", nil, nil, R.NOT)
       L.fence, L.gap = nil, true
     else
       f.body[#f.body + 1] = s
@@ -174,7 +174,7 @@ local function line(L, s)
   if not mark then mark, lang = match(s, "^%s*(~~~+)%s*([%w_+-]*)") end
   if mark then
     close(L) want_gap(L) gap(L)
-    banded(L, "", nil, lang ~= "" and lang .. " " or nil)
+    banded(L, "", nil, lang ~= "" and lang .. " " or nil, R.NOT)
     L.fence = { mark = mark, lang = lang, body = {}, first = L.n }
     return
   end
@@ -212,7 +212,7 @@ end
 function M.new(width, indent, data, styles)
   local style = data and data.style and styles and styles[data.style] or M.plain
   return { room = math.max(1, width - indent - (data and data.margin or 0)), indent = indent, style = style, base = data and data.base or style.text,
-    live = data and data.live, text = {}, spans = {}, over = {}, lead = {}, n = 0, done = 0, tail = "", gap = false }
+    live = data and data.live, text = {}, spans = {}, over = {}, lead = {}, join = {}, n = 0, done = 0, tail = "", gap = false }
 end
 
 local BIG = 80 -- lines of code beyond which colours wait for the block's end
@@ -220,7 +220,7 @@ local BIG = 80 -- lines of code beyond which colours wait for the block's end
 -- More text. Returns the first row that may differ; L.recolour: one before it whose colours do.
 function M.feed(L, s)
   local from = L.done + 1
-  for i = L.n, from, -1 do L.text[i], L.spans[i], L.over[i], L.lead[i] = nil, nil, nil, nil end
+  for i = L.n, from, -1 do L.text[i], L.spans[i], L.over[i], L.lead[i], L.join[i] = nil, nil, nil, nil, nil end
   L.n, L.gap, L.para, L.rows, L.recolour = L.done, L.gap0 or false, L.para0, L.rows0, nil
   L.open = false
   local all, i, lines = L.tail .. s, 1, 0
@@ -245,11 +245,11 @@ function M.feed(L, s)
       code(L, t)
       if not L.live and f.lang ~= "" then f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil end
     end
-    banded(L, "")
+    banded(L, "", nil, nil, R.NOT)
   elseif t ~= "" then
     -- (half a mark says nothing yet)
     if not (L.live and find(t, "^%s*[`~#>|*+_-]*%s*$")) then line(L, t) end
-    if L.fence then banded(L, "") L.fence = nil end
+    if L.fence then banded(L, "", nil, nil, R.NOT) L.fence = nil end
   end
   close(L)
   return from
