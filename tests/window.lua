@@ -309,6 +309,15 @@ T.done({
     T.eq(vim.bo[v.buf].modifiable, false)
     vim.cmd("enew") T.eq({ vim.go.scrolloff, vim.go.wrap, vim.go.list }, before)
   end },
+  { "going to a row of a node: where it is, what its kind says of it, and its end in sight", function()
+    E.blocks.add("marked", function() return { "a", "b", "c", "d" }, {}, nil, nil, nil, { [2] = "two" } end)
+    local d, v = doc({}, session(12, true)) all(d)
+    d:apply({ { set = "m", kind = "marked" } }) d:reveal(v, "t1/a") all(d)
+    d:go(v, "m", 2, true) all(d)
+    T.eq({ d:at(v) }, { "m", "two" })
+    T.eq(top(v) + 29, v:total()) same(v)
+    d:go(v, "m") all(d) T.eq({ d:at(v) }, { "m" })
+  end },
   { "keys: taken away from a node, the window goes on", function()
     vim.v.errmsg = ""
     local d, v = doc({}, { { set = "a", kind = "text", text = "one", keys = { q = "close" } } }) all(d)

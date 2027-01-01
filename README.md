@@ -40,7 +40,7 @@ all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: 
 `doc:apply(changes, how)`: how rows that come and go do so: the name of a move (`roll`, `swap`, `come`, `join`), or
 `{ rows = move, change = move or tint }`, `change` being for a node's own rows. A change may say it itself: `how = …`.
 
-`doc:reveal(view, id, "top"|"centre"|"bottom")`, `doc:go(view, id)` (only the cursor), `doc:to_end(view)`, `doc:text(id)`,
+`doc:reveal(view, id, "top"|"centre"|"bottom")`, `doc:go(view, id, row, whole)` (only the cursor; `whole`: with the node's end in sight if it has room), `doc:at(view)` (the node under the cursor, and its kind's mark there), `doc:to_end(view)`, `doc:text(id)`,
 `doc:step(view, 1|-1, name)` (to the next node with `stop = name`), `doc:out(view)`, `doc:back(view)` (select what one is in, and in again),
 `require("engine").at(win)`.
 

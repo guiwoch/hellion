@@ -44,7 +44,10 @@ function D:reveal(v, id, at) v:aim(id, at) self:wake() end
 function D:to_end(v) v:aim(nil, "end") self:wake() end
 
 -- the cursor to a node's first row, with the next frame that has it; the window follows only if it must
-function D:go(v, id) v.goal = { id = id, at = "cursor", i = 1, col = 0 } self:wake() end
+-- (row: another one of its rows; whole: and the node's end is in sight, if all of it has room)
+function D:go(v, id, row, whole) v.goal = { id = id, at = "cursor", i = row or 1, col = 0, whole = whole } self:wake() end
+-- where the cursor is: the node, and what its kind says of that row (marks, see blocks.lua)
+function D:at(v) local n, i = v:here() return n and n.id, n and (v.flow:laid(n).marks or {})[i] end
 -- The cursor to the next or former (by 1 or -1) node with this `stop`; to the next level out, or in again (see view.lua)
 function D:step(v, by, stop) local found = v:step(by, stop) self:wake() return found end
 function D:out(v) return v:out() end

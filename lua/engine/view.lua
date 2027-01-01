@@ -203,6 +203,10 @@ function V:settle(frame)
         frame.top = math.max(1, math.min(find(self, k.top) or 1, total))
         frame.line = math.min(total, self.gate:to_window(self.flow:first(n) + math.min(g.i, L.n) - 1) + 1)
         frame.col, frame.jump = g.col, true
+        if g.whole then
+          local first = self.gate:to_window(self.flow:first(n)) + 1
+          frame.top = math.max(frame.top, math.min(first, first + L.n - h))
+        end
         if frame.line < frame.top + so then frame.top = math.max(1, frame.line - so)
         elseif frame.line > frame.top + h - 1 - so then frame.top = math.max(frame.top, math.min(frame.line + so, math.max(total, frame.top + h - 1)) - h + 1) end
         return
