@@ -2,7 +2,8 @@
 -- nvim --clean --headless -l tests/screen.lua FILE [COLUMNS] [LINES]   (its prints, errors and exit code come back)
 local file, cols, lines, log = arg[1], tonumber(arg[2] or 140), tonumber(arg[3] or 50), vim.fn.tempname()
 local code
-local job = vim.fn.jobstart({ vim.v.progpath, "--clean", "-n", "-c", "lua " .. ([[
+-- (the nvim behind the terminal outlives it when it hangs: no more than 30 s of work for either)
+local job = vim.fn.jobstart({ "sh", "-c", 'ulimit -t 30; exec "$@"', "sh", vim.v.progpath, "--clean", "-n", "-c", "lua " .. ([[
   local f = assert(io.open(%q, "w"))
   print = function(...) local t = { ... } for i = 1, select("#", ...) do t[i] = tostring(t[i]) end f:write(table.concat(t, " "), "\n") end
   finish = function(c) f:close() os.exit(c) end

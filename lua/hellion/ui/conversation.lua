@@ -5,7 +5,7 @@
 --   picks = { [id] = see ask.lua }, sending = id, status, now = see status.lua, label, model, cwd, working = the agent is at it } -> { node, … }, each before what is under it
 local look, turns_of = require("hellion.ui.look"), require("hellion.ui.turns")
 require("hellion.ui.header")
-local ask, status = require("hellion.ui.ask"), require("hellion.ui.status")
+local ask, status, panel = require("hellion.ui.ask"), require("hellion.ui.status"), require("hellion.ui.panel")
 local M = { PEEK = 3 } -- (how many of the newest calls a folded block shows)
 local IN, TEXT, BAND = look.IN, look.TEXT, look.BAND
 
@@ -208,6 +208,7 @@ function M.describe(s)
     end
   end
   for _, it in ipairs(s.items) do if it.kind == "pending" then one(it) end end
+  out[#out + 1] = panel.describe(s)
   out[#out + 1] = status.describe(s)
   return out
 end

@@ -2,17 +2,17 @@
 -- what one wants of the agent goes outside (opts.on).
 local engine = require("engine")
 local talk, sync, passing = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing")
-local status = require("hellion.ui.status")
+local status, panel = require("hellion.ui.status"), require("hellion.ui.panel")
 local acts, ask, look = require("hellion.ui.acts"), require("hellion.ui.ask"), require("hellion.ui.look")
 local W = {}
 W.__index = W
 
 local KEYS = { ["<CR>"] = "enter", za = "toggle", h = "out", l = "back", zm = "work", zr = "work_open", zM = "turns", zR = "open", zX = "reset",
-  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy" }
+  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy", ["<Esc>"] = "close" }
 
 local SAYS = { enter = "Open or close this; choose", toggle = "Open or close this", out = "Out, to what this is in", back = "Back in", work = "Close all work", work_open = "Open all work", turns = "Close all turns",
   open = "Open everything", reset = "As it was at first", ["next message"] = "Next message of yours", ["last message"] = "Message of yours before", ["next call"] = "Next call", ["last call"] = "Call before",
-  copy = "Copy what is under the cursor", write = "Write to the agent" }
+  copy = "Copy what is under the cursor", close = "Close the list", write = "Write to the agent" }
 
 -- opts: win, items, label, model, cwd, working, and more of what conversation.lua describes;
 -- on(what, …): "answer" (item, picks), "write" (item, question), "open" (item: what an agent or a shell did), or a key's own action; keys: more keys; says: { action = what it does }
@@ -22,9 +22,18 @@ function W.new(opts)
   w.state = { items = opts.items or {}, open = {}, closed = {}, quotes = {}, picks = {}, label = opts.label, model = opts.model, cwd = opts.cwd, working = opts.working }
   w.doc = engine.new()
   w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), says = vim.tbl_extend("force", SAYS, opts.says or {}), on = function(e) return w:press(e) end })
+  vim.api.nvim_create_autocmd("CursorMoved", { buffer = w.view.buf, callback = function() w:over() end })
   w:show({ status = opts.status }, "at once")
   w.doc:to_end(w.view)
   return w
+end
+
+-- another conversation in the same window: nothing of the one before stays
+function W:fresh(x)
+  self:panel(nil)
+  for _, k in ipairs({ "open", "closed", "quotes", "picks" }) do self.state[k] = {} end
+  self.state.sending, self.state.status, self.state.model = nil, nil, nil
+  self:show(vim.tbl_extend("force", { items = {}, working = false }, x or {}), "at once")
 end
 
 -- act: "toggle" when somebody opened or closed something, "at once" when nothing is to move
@@ -69,9 +78,49 @@ end
 -- your own words for a question
 function W:wrote(it, q, text) self:picked(it, ask.write(it, self.state.picks[it.id], q, text)) end
 
+-- a list to pick from (see panel.lua), until something is picked or it is closed. nil: away with it
+function W:panel(p)
+  local was = self.state.panel
+  self.state.panel = p
+  self:draw()
+  if was and was ~= p and was.closed then was.closed() end
+  if p then
+    vim.api.nvim_set_current_win(self.view.win)
+    self.doc:go(self.view, "panel", p.usage and 1 or panel.FIRST + p.sel, true)
+  end
+end
+-- what it says changed while it is open. x: fields that are others now
+function W:repanel(x)
+  for k, v in pairs(x) do self.state.panel[k] = v end
+  self:draw("at once")
+end
+-- the cursor is what selects
+function W:over()
+  local p = self.state.panel
+  if not p or p.usage then return end
+  local id, mark = self.doc:at(self.view)
+  if id == "panel" and mark and mark.item ~= p.sel then p.sel = mark.item self:draw("at once") end
+end
+function W:pick(i)
+  local p = self.state.panel
+  if not (p and p.items[i]) then return end
+  if not p.stays then self:panel(nil) end
+  p.pick(i)
+end
+
 function W:toggled(id) self:draw("toggle") if id then self.doc:go(self.view, id) end end
 
 local DO = {}
+DO["pick"] = function(self, e) if e.mark then self:pick(e.mark.item) end end
+for i = 1, 9 do DO["pick " .. i] = function(self) self:pick(i) end end
+for name, by in pairs({ ["side back"] = -1, ["side on"] = 1 }) do
+  DO[name] = function(self) local p = self.state.panel if not (p and p.step) then return false end p.step(by) end
+end
+function DO.close(self)
+  vim.cmd("nohlsearch")
+  if not self.state.panel then return false end
+  self:panel(nil)
+end
 function DO.toggle(self, e) self:toggled(acts.toggle(self.state, e.node, e.mark)) end
 function DO.choose(self, e)
   local it = acts.find(self.state, e.node)

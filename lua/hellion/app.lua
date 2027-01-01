@@ -1,7 +1,7 @@
 -- One session in this nvim: the daemon's news in, what one wants out. Draws nothing and decides nothing itself:
 -- link and things bring it, reading gives it meaning, ui/screen shows it.
 local link, things, reading = require("hellion.daemon.link"), require("hellion.daemon.things"), require("hellion.reading")
-local speed = require("hellion.speed")
+local speed, picks = require("hellion.speed"), require("hellion.picks")
 local A = {}
 A.__index = A
 
@@ -20,7 +20,10 @@ end
 function A:up()
   if self.id and not self.found then return self:find() end
   if self.id then return self:join() end
+  if self.beginning then return end
+  self.beginning = true
   self.link:ask("session.new", { provider = self.opts.provider, folder = self.folder }, function(x, no)
+    self.beginning = false
     if no then return self.screen:show({ status = { state = "error", error = no } }) end
     self.id, self.found = x.session, true
     self:join()
@@ -38,14 +41,16 @@ function A:find()
   end)
 end
 function A:join()
-  self.link:ask("join", { session = self.id, from = self.things.n > 0 and self.things.n or nil }, function(x, no)
+  local id = self.id
+  self.link:ask("join", { session = id, from = self.things.n > 0 and self.things.n or nil }, function(x, no)
+    if id ~= self.id then return end
     if no then return self.screen:show({ status = { state = "error", error = no } }) end
     local first = self.things.n == 0
     self.things:joined(x)
     self:draw(first and "at once" or nil)
     if first then self.screen:to_end() end
     local s = self.things:get("session") or {}
-    if first and s.draft and self.screen.box:empty() then self.screen.box:restore(s.draft) end
+    if first and s.draft and self.screen.box:empty() then self.screen.box:restore(reading.draft(s.draft)) end
     if s.state == "off" and not self.woken then
       self.woken = true
       self.link:ask("session.open", { session = self.id })
@@ -60,6 +65,7 @@ function A:news(x)
   local st = (self.things:get("session") or {}).state
   local came = x.grow == "text" and x.text or x.set and x.thing == "entry" and (x.set.kind == "text" or x.set.kind == "thought") and x.set.text
   if came and st == "working" then self.speed:wrote(#came, vim.uv.now()) end
+  if set and type(set.draft) == "table" and set.draft.parts and self.screen.box:empty() then self.screen.box:restore(reading.draft(set.draft)) end -- (given back: it never reached the agent)
   if self.due then return end
   self.due = true -- (all that came together is drawn once)
   vim.schedule(function() self.due = false self:draw() end)
@@ -74,11 +80,13 @@ function A:draw(act)
   self.screen:show({ items = items, label = s.provider, cwd = s.folder, model = model, working = s.state == "working",
     status = self.reading:status(items, self.speed:text(vim.uv.now())) }, act)
   self.screen:facts(vim.tbl_extend("force", self.reading:facts(), { branch = self:branch(s.folder) }))
+  self:relist()
 end
 function A:branch(folder)
   if folder and self.asked_branch ~= folder then
     self.asked_branch = folder
     vim.system({ "git", "-C", folder, "symbolic-ref", "--short", "HEAD" }, { text = true, env = { GIT_OPTIONAL_LOCKS = "0" } }, vim.schedule_wrap(function(r)
+      if folder ~= self.asked_branch then return end
       self.its_branch = r.code == 0 and vim.trim(r.stdout) or nil
       self.screen:facts({ branch = self.its_branch })
     end))
@@ -88,23 +96,76 @@ end
 
 -- what one does ---------------------------------------------------------------------
 
-A.keys = { ["<leader>ai"] = "stop", ["<leader>ab"] = "background", ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "options" }
-A.says = { stop = "Interrupt the agent", background = "Let what runs go on in the background", model = "Model", mode = "Permission mode", options = "All options of this agent" }
+A.keys = { ["<leader>ai"] = "stop", ["<leader>ab"] = "background", ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "settings", ["<leader>al"] = "sessions" }
+A.says = { stop = "Interrupt the agent", background = "Send running work to the background", model = "Model", mode = "Permission mode", settings = "Settings", sessions = "Sessions" }
 
 function A:ask(what, x, done) self.link:ask(what, vim.tbl_extend("force", { session = self.id }, x or {}), done) end
-function A:choose(o)
-  vim.ui.select(o.choices, { prompt = o.name or o.id, format_item = function(c) return (c.value == o.value and "● " or "○ ") .. tostring(c.name or c.value) .. (c.about and "  " .. c.about or "") end }, function(c)
-    if c then self:ask("session.set", { option = o.id, value = c.value }) end
-  end)
+
+-- a list to pick from, at the conversation's end (see picks.lua)
+function A:list(name, what)
+  if name == "sessions" and type(what) ~= "table" then
+    return self.link:ask("sessions", {}, function(x, no)
+      if no then return vim.notify(no, vim.log.levels.WARN) end
+      self:list("sessions", { list = x.sessions, id = self.id })
+    end)
+  end
+  local p, no = picks[name](self.things:get("session") or {}, what, os.time())
+  if not p then return vim.notify(no) end
+  p.pick = function(i) self:act(p.items[i].act) end
+  p.step = p.side and function(by) local act = picks.beside(self.things:get("session") or {}, by) if act then self:act(act) end end
+  p.closed = function() if self.shown and self.shown.panel == p then self.shown = nil end end
+  self.shown = { panel = p, name = name, what = what }
+  self.screen:panel(p)
+end
+-- the facts behind an open list changed
+function A:relist()
+  local shown = self.shown
+  if not shown then return end
+  local was, p = shown.panel, picks[shown.name](self.things:get("session") or {}, shown.what, os.time())
+  if not p or (vim.deep_equal(p.extra, was.extra) and vim.deep_equal(p.items, was.items)) then return end
+  self.screen:repanel({ items = p.items, extra = p.extra, side = p.side, sel = math.min(was.sel or 1, #p.items) })
+end
+function A:act(act)
+  local what, x, y = unpack(act)
+  if what == "set" then self:ask("session.set", { option = x, value = y })
+  elseif what == "open" then self:list(x, y)
+  elseif what == "join" then self:switch(x)
+  elseif what == "new" then self:switch(nil) end
+end
+
+-- to another session in the same window; none: a new one like this. The one left goes on by itself.
+function A:switch(id)
+  if id and id == self.id or self.beginning then return end
+  local s = self.things:get("session") or {}
+  if self.id then
+    self:save()
+    self.link:ask("leave", { session = self.id }, function() end)
+  end
+  self.opts.provider, self.folder = s.provider or self.opts.provider, s.folder or self.folder
+  self.id, self.found, self.woken = id, id ~= nil, false
+  self.things, self.speed = things.new(), speed.new()
+  self.reading = reading.new(self.things)
+  self.asked_branch, self.its_branch = nil, nil
+  self.screen:fresh({ label = s.provider, cwd = s.folder })
+  self:up()
+end
+function A:save()
+  if self.id and self.things.n > 0 and not self.screen.box.asked then
+    self:ask("draft.save", { draft = self.screen.box:empty() and vim.NIL or self.screen.box:draft() }, function() end)
+  end
 end
 
 local DO = {}
 function DO.send(a, message)
   if not a.id then return false end
+  local act, why = picks.command(a.things:get("session") or {}, message.text)
+  if why then vim.notify(why, vim.log.levels.WARN) return false end
+  if act then vim.schedule(function() a:act(act) end) return true end -- (once the box is empty and left)
+  local id = a.id
   a:ask("message.send", { parts = reading.parts(message) }, function(_, no)
     if no then
       vim.notify(no, vim.log.levels.WARN)
-      if a.screen.box:empty() then a.screen.box:restore(message.draft) end -- (nothing one wrote is lost)
+      if a.id == id and a.screen.box:empty() then a.screen.box:restore(message.draft) end -- (nothing one wrote is lost)
     end
   end)
   a.screen:to_end()
@@ -118,21 +179,13 @@ function DO.answer(a, it, picks)
 end
 function DO.stop(a) a:ask("turn.stop") end
 function DO.background(a) a:ask("turn.background") end
-for _, what in ipairs({ "model", "mode" }) do
-  DO[what] = function(a)
-    local _, o = reading.option(a.things:get("session") or {}, what)
-    if o then a:choose(o) else vim.notify("This agent has no " .. what .. " to choose") end
-  end
-end
-function DO.options(a)
-  vim.ui.select((a.things:get("session") or {}).options or {}, { prompt = "Options", format_item = function(o) return o.name or o.id end }, function(o) if o then a:choose(o) end end)
-end
+for _, name in ipairs({ "model", "mode", "settings", "sessions" }) do DO[name] = function(a) a:list(name) end end
 function DO.changed(a)
   if a.saving then return end
   a.saving = true
   vim.defer_fn(function()
     a.saving = false
-    if a.id and not a.screen.box.asked then a:ask("draft.save", { draft = a.screen.box:empty() and vim.NIL or a.screen.box:draft() }, function() end) end
+    a:save()
   end, 500)
 end
 

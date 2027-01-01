@@ -59,6 +59,17 @@ function S:show(x, act)
   if x.status ~= nil and self.before ~= nil then self.before = x.status x = vim.tbl_extend("force", x, {}) x.status = nil end -- (one is writing an answer: that stays said)
   self.talk:show(x, act)
 end
+function S:panel(p) self.talk:panel(p) end -- (see panel.lua)
+function S:repanel(x) self.talk:repanel(x) end
+-- for another session
+function S:fresh(x)
+  self.box:unask()
+  self.before = nil
+  self.box:set("")
+  self.talk:fresh(x)
+  self.known = {}
+  self:facts({})
+end
 function S:to_end() self.talk.doc:to_end(self.talk.view) end
 
 function S:facts(x)

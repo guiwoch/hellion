@@ -32,12 +32,13 @@ end
 local function banded(data, width, at, bar)
   local L = { rows = {}, spans = {}, over = {}, join = {}, marks = {} }
   local edge = width - M.BAND
-  function L.add(s, spans, right, join)
+  function L.add(s, spans, right, join, band)
     local n = #L.rows + 1
     if s == "" then s = " " end
     L.rows[n], L.join[n] = s, join
-    L.spans[n] = vim.list_extend({ 0, #s, "HellionUserBand" }, spans or {})
-    L.over[n] = blocks.edge(at + blocks.width(s), edge, "HellionUserBand", right and { { right, "HellionUserTime" } }, { at - 2, bar, data.bar })
+    band = band or "HellionUserBand"
+    L.spans[n] = vim.list_extend({ 0, #s, band }, spans or {})
+    L.over[n] = blocks.edge(at + blocks.width(s), edge, band, right and { { right, "HellionUserTime" } }, { at - 2, bar, data.bar })
   end
   return L
 end
@@ -98,6 +99,41 @@ blocks.add("hellion.message", function(data, text, width, indent)
     else wrapped((vim.trim(s):gsub("%[Image #(%d+)%]", "[Image\194\160#%1]")), data.base) end
   end
   L.add("", nil, nil, blocks.NOT)
+  return L.rows, L.spans, L.over, nil, L.join, L.marks
+end)
+
+-- A list to pick from, or the plan's use; see panel.lua. data: bar, title, foot, items, sel, usage, extra (parts of a last row)
+blocks.add("hellion.panel", function(data, _, width, indent)
+  local L = banded(data, width, indent, "▍ ")
+  local room = math.max(10, width - M.BAND - indent - 2)
+  local function put(parts, mark, band)
+    local s, spans = "", {}
+    for _, p in ipairs(parts) do vim.list_extend(spans, { #s, #s + #p[1], p[2] }) s = s .. p[1] end
+    local cut = blocks.fit(s, room)
+    if cut ~= s then spans = blocks.cut(spans, 0, #cut, 0, {}) end
+    L.add(cut, spans, nil, nil, band)
+    L.marks[#L.rows] = mark
+  end
+  L.add("", nil, data.foot .. " ")
+  put({ { data.title, "HellionHeading" } })
+  L.add("")
+  for i, it in ipairs(data.items) do
+    local about = (it.desc or "") ~= "" and "  " .. it.desc or ""
+    if data.usage then
+      if i > 1 then L.add("") end
+      put({ { "  " .. it.label, "HellionText" } })
+      local n = it.used and math.max(0, math.min(16, math.floor(it.used / 100 * 16 + 0.5)))
+      put(n and { { "  ", "HellionDim" }, { ("█"):rep(n), it.used >= 80 and "HellionToolError" or it.used >= 50 and "HellionHeading" or "HellionToolDone" }, { ("░"):rep(16 - n), "HellionRule" }, { about, "HellionDim" } }
+        or { { about, "HellionDim" } })
+    else
+      local on, now = i == data.sel, it.current
+      local sign, number = on and "❯ " or now and "● " or "  ", i <= 9 and i .. ". " or "   "
+      if on then put({ { sign .. number .. it.label .. about, "HellionPick" } }, { item = i }, "HellionPick")
+      else put({ { sign, now and "HellionToolDone" or "HellionDim" }, { number, "HellionDim" }, { it.label, now and "HellionBold" or "HellionText" }, { about, "HellionDim" } }, { item = i }) end
+    end
+  end
+  if data.extra then L.add("") put(data.extra) end
+  L.add("")
   return L.rows, L.spans, L.over, nil, L.join, L.marks
 end)
 

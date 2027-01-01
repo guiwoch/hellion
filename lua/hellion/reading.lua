@@ -236,6 +236,23 @@ function R.parts(message)
   return out
 end
 
+-- a kept draft as the box takes it: one of its own, or the parts of a message that came back
+function R.draft(d)
+  if not d.parts then return d end
+  local text, images, pastes = "", {}, {}
+  local function at() local row, last = select(2, text:gsub("\n", "")), text:match("[^\n]*$") return row, #last end
+  for _, p in ipairs(d.parts) do
+    if p.image then images[#images + 1] = p.image text = text .. ("[Image #%d]"):format(#images)
+    elseif p.paste then
+      local r, c = at()
+      text = text .. p.paste
+      pastes[#pastes + 1] = { r, c, at() }
+    else text = text .. (p.text or "") end
+  end
+  local row, col = at()
+  return { lines = vim.split(text, "\n"), images = images, pastes = pastes, cursor = { row + 1, col } }
+end
+
 local function option(s, what)
   for _, o in ipairs(s.options or {}) do
     if o.what == what or o.id == what then
@@ -277,12 +294,14 @@ function R:status(items, speed)
   return false
 end
 
+-- a moment as agents write it, in seconds; nil when it is none
 local function iso(s)
   local y, mo, d, h, mi, sec = tostring(s):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
   if not y then return nil end
   local t = os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = sec })
   return t + os.time() - os.time(os.date("!*t"))
 end
+R.iso = iso
 -- the facts round it, as ui/bar.lua wants them
 function R:facts()
   local s, m = self.things:get("session") or {}, self:model() or {}

@@ -123,6 +123,16 @@ local function compare(name, cols, state)
     if x.state == "answering" then S.ASK.typing = { item = state.items[#state.items], q = 1 } end
     if x.speed then S.speed_text = function() return x.speed end end
   end
+  local p = state.panel
+  if p then
+    S.panel = { kind = p.usage and "usage" or "pick", title = p.title, subtitle = p.more, sel = p.sel, footer = p.side and ("j/k move · <CR>/1-9 pick · ←/→ %s · Esc close"):format(p.side),
+      items = vim.tbl_map(function(x) return { label = x.label, desc = x.desc, current = x.current, pct = x.used } end, p.items) }
+    if p.extra then
+      local t, h = "", {}
+      for _, x in ipairs(p.extra) do h[#h + 1] = { #t, #t + #x[1], x[2] } t = t .. x[1] end
+      S.panel.extra = { { text = t, hls = h } }
+    end
+  end
   render.redraw(S)
   if state.status then
     api.nvim_buf_set_extmark(buf, S.ns, api.nvim_buf_line_count(buf) - 1, 0, { virt_text = S.row_chunks(S.spinner[1]), virt_text_pos = "eol", hl_mode = "combine" })
@@ -134,7 +144,7 @@ local function compare(name, cols, state)
   doc:view({})
   doc:apply(talk.describe(vim.tbl_extend("force", state, { label = "claude", model = S.model_label, cwd = S.cwd })))
   local t = 0
-  repeat t = t + 16 local q, m = doc:frame(t) until not q and not m
+  repeat t = t + 16 local q, m = doc:frame(t) assert(t < 60000, "it never comes to rest") until not q and not m
   if doc.refused then print(vim.inspect(doc.refused[1])) end
   local new, rows2 = grid(win)
   local new_places = places(win)
@@ -193,6 +203,10 @@ state("done", 90, { ITEMS[1], ITEMS[4], ITEMS[16], ITEMS[20] }, { state = "done"
 state("interrupted", 90, { ITEMS[1], ITEMS[4] }, { state = "interrupted", took = 65 })
 state("error", 90, { ITEMS[1] }, { state = "error", error = "the agent ended: " .. ("no such thing, "):rep(20), took = 5 })
 state("recording", 90, { ITEMS[1] }, { state = "recording" })
+local function panel(name, cols, x) CASES[#CASES + 1] = { name, cols, { items = { ITEMS[1], ITEMS[14] }, panel = x, status = { state = "done", took = 5 }, now = NOW } } end
+panel("picking", 90, { title = "Model", side = "effort", sel = 3, items = { { label = "Default", desc = "the plan's own" }, { label = "Opus", desc = "for hard things", current = true }, { label = "Haiku", desc = ("quick "):rep(30) },
+  { label = "d" }, { label = "e" }, { label = "f" }, { label = "g" }, { label = "h" }, { label = "i" }, { label = "the tenth", desc = ("long "):rep(30) } }, extra = { { "  Effort:  ", "HellionDim" }, { "low", "HellionDim" }, { " · ", "HellionRule" }, { "[high]", "HellionHeading" } } })
+panel("usage", 90, { title = "Usage", usage = true, items = { { label = "5 hours", used = 96, desc = "96% used · resets 01:20" }, { label = "Week", used = 45, desc = "45% used" }, { label = "Spend", desc = "none" } } })
 local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
 if path then -- a real one: folded and open
   ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)
