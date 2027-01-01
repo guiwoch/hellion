@@ -24,15 +24,15 @@ local item = {}
 local function images(it, s) return it.images and some(#it.images, "image") .. " · <leader>ap · " .. s or s end
 
 function item.user(it, add, s)
-  add(it.id, { kind = "hellion.message", text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
+  add(it.id, { kind = "hellion.message", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
     right = (s.closed[it.id] and "folded · " or "") .. images(it, it.ts .. " ") })
 end
 function item.queued(it, add, s)
-  add(it.id, { kind = "hellion.message", text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
+  add(it.id, { kind = "hellion.message", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
     right = images(it, (s.closed[it.id] and "folded · " or "") .. "sent while working · " .. it.ts .. " ") })
 end
 function item.pending(it, add)
-  add(it.id, { kind = "hellion.message", text = it.text, bar = "HellionQueuedBar", base = "HellionQueued", right = images(it, "queued ") })
+  add(it.id, { kind = "hellion.message", indent = IN, text = it.text, bar = "HellionQueuedBar", base = "HellionQueued", right = images(it, "queued ") })
 end
 
 function item.text(it, add)

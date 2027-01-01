@@ -86,6 +86,19 @@ local function grid(win)
   end
   return out, api.nvim_buf_line_count(0)
 end
+-- each row's own text (what is copied), and where the cursor stands at its start and its end
+local function places(win)
+  local out = {}
+  for l, text in ipairs(api.nvim_buf_get_lines(0, 0, -1, true)) do
+    local at = {}
+    for i, col in ipairs({ 0, math.max(0, #text - 1) }) do
+      api.nvim_win_set_cursor(win, { l, col })
+      at[i] = fn.wincol()
+    end
+    out[l] = ("%d-%d %q"):format(at[1], at[2], text)
+  end
+  return out
+end
 local function line(r) local t = {} for i, c in ipairs(r) do t[i] = c[1] end return (table.concat(t):gsub("%s+$", "")) end
 
 local bad = 0
@@ -101,6 +114,7 @@ local function compare(name, cols, state)
   for id, q in pairs(state.quotes or {}) do for n in pairs(q) do S.open_quotes["quote:" .. id .. ":" .. n] = true end end
   render.redraw(S)
   local old, rows = grid(win)
+  local old_places = places(win)
   vim.cmd("enew")
   local doc = require("engine").new() doc.manual = true
   doc:view({})
@@ -109,6 +123,7 @@ local function compare(name, cols, state)
   repeat t = t + 16 local q, m = doc:frame(t) until not q and not m
   if doc.refused then print(vim.inspect(doc.refused[1])) end
   local new, rows2 = grid(win)
+  local new_places = places(win)
   local chars, colours, shown = 0, 0, 0
   for y = 1, math.min(#old, #new) do
     local c, k, at = 0, 0, nil
@@ -122,9 +137,16 @@ local function compare(name, cols, state)
       else print(("  row %d, %d colours from col %d: old %s new %s | %s"):format(y, k, at, old[y][at][2], new[y][at][2], line(old[y]):sub(1, 60))) end
     end
   end
+  local off = 0
+  for l = 1, math.min(rows, rows2) do
+    if old_places[l] ~= new_places[l] then
+      off = off + 1
+      if off <= (tonumber(vim.env.MOST) or 8) then print(("  row %d: cursor and text\n    old %s\n    new %s"):format(l, old_places[l], new_places[l])) end
+    end
+  end
   if rows ~= rows2 then print(("  %d rows, now %d"):format(rows, rows2)) chars = chars + 1 end
-  print(("%s %s, %d wide: %d rows, %d other characters, %d other colours"):format(chars + colours == 0 and "ok  " or "FAIL", name, cols, rows, chars, colours))
-  bad = bad + chars + colours
+  print(("%s %s, %d wide: %d rows, %d other characters, %d other colours, %d other texts or cursor places"):format(chars + colours + off == 0 and "ok  " or "FAIL", name, cols, rows, chars, colours, off))
+  bad = bad + chars + colours + off
 end
 
 -- (tests/same.sh knows how wide each is)

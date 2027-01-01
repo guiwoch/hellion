@@ -57,3 +57,4 @@ view = doc:view({ follow = true, free = 0.25, keys = { ["<CR>"] = "toggle", p = 
 end })
 draw()
 doc:to_end(view)
+require("hellion.blank_rows").setup(view.buf)

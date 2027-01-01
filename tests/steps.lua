@@ -10,13 +10,21 @@ local r = math.random
 vim.o.columns, vim.o.lines = 100, 60
 
 local function settle(doc, now) repeat now = now + 16 local a, b = doc:frame(now) until not a and not b return now end
+-- the rows, each with the cells before its text
+local function rows(buf)
+  local out, ns = api.nvim_buf_get_lines(buf, 0, -1, true), api.nvim_create_namespace("engine.margins")
+  for _, m in ipairs(api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+    out[m[2] + 1] = #m[4].virt_text[1][1] .. "|" .. out[m[2] + 1]
+  end
+  return out
+end
 local function fresh(nodes)
   vim.cmd("enew!")
   local doc = E.new() doc.manual = true
   doc:view({})
   doc:apply(nodes)
   settle(doc, 0)
-  return api.nvim_buf_get_lines(0, 0, -1, true)
+  return rows(0)
 end
 
 local WORDS = { "the", "cache", "**reads**", "`a row`", "twice", "and", "then", "[a link](u)", "nothing", "\n\n", "\n- ", "\n```lua\nreturn 1\n```\n", "日本語" }
@@ -60,7 +68,7 @@ for step = 1, 1500 do
   doc:frame(now)
   if step % 15 == 0 then
     now = settle(doc, now)
-    local got, want = api.nvim_buf_get_lines(buf, 0, -1, true), fresh(vim.deepcopy(after))
+    local got, want = rows(buf), fresh(vim.deepcopy(after))
     api.nvim_win_set_buf(0, buf)
     if not vim.deep_equal(got, want) then
       print(("FAIL after step %d: %d rows, %d at once"):format(step, #got, #want))
