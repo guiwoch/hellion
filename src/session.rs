@@ -1,6 +1,7 @@
 //! One session's life: it starts, takes messages, asks, ends. No processes and no sockets: what goes to the agent waits
 //! in `to_agent`, what goes to clients in `book.news` and `replies`, until the hub takes it.
 use crate::acp::{Asked, Reader, options};
+use crate::disk::{Found, Job};
 use crate::prompt;
 use crate::store::{Book, Change, Store, now};
 use serde_json::{Map, Value, json};
@@ -9,10 +10,13 @@ use std::collections::{HashMap, HashSet};
 /// Who asked, and under which number of theirs.
 pub type Ask = (u64, Value);
 
-enum Wait { Init, New, Load, Prompt, Steer(String), Option(String, Value), Background, StopTask, Limits }
+enum Wait { Init, New, Load, Prompt, Steer(String), Option(String, Value), Background, StopTask, Limits, Rewind(Back), Anew(Back) }
+/// to before this message; with the files or not
+struct Back { entry: String, files: bool }
 struct Waiting { what: Wait, ask: Option<Ask>, until: Option<u64> }
 
 const PATIENCE: u64 = 15_000; // ms an agent has to answer what somebody waits for
+const REWIND: u64 = 60_000; // (it starts anew for that)
 
 #[derive(Default)]
 pub struct Session {
@@ -29,6 +33,9 @@ pub struct Session {
     plain: HashSet<&'static str>,    // options the agent has in the old way: model, mode
     replay: Vec<Value>,              // what it told of old times, while that is known here already
     tells_taken: bool,
+    rewinding: bool,
+    pub to_disk: Vec<Job>,
+    pub to_run: Vec<(String, String)>, // entry, command: what one runs oneself
     pub alive: bool,
 }
 
@@ -98,7 +105,8 @@ impl Session {
         for w in self.waiting.drain().map(|(_, w)| w).collect::<Vec<_>>() {
             if let Some(a) = w.ask { self.replies.push((a, Err("the agent ended".into()))) }
         }
-        (self.prompting, self.to_agent) = (false, vec![]);
+        (self.prompting, self.rewinding, self.to_agent) = (false, false, vec![]);
+        self.to_disk.push(Job::Settle);
         self.steered.clear();
         let worked = self.get("since").as_u64();
         self.tell(json!({ "state": if why.is_some() { "failed" } else { "off" }, "error": why, "since": null }));
@@ -109,6 +117,14 @@ impl Session {
         self.reader.settle_all(&mut self.book);
         if loaded { self.catch_up() }
         (self.reader.replaying, self.reader.deaf) = (false, false);
+        let opts = self.offered(res);
+        self.tell(json!({ "agent_session": self.theirs, "options": opts }));
+        self.mood(None);
+        if self.get("can")["limits"] == true { self.request("quota/status", json!({}), Wait::Limits, None) }
+        self.go_on();
+    }
+    /// what a session of the agent's is, and what can be chosen in it
+    fn offered(&mut self, res: &Value) -> Value {
         if let Some(id) = res["sessionId"].as_str() { self.theirs = id.into() }
         let mut opts = options(&res["configOptions"]);
         for (what, all, now_at, id) in [("model", "models", "currentModelId", "modelId"), ("mode", "modes", "currentModeId", "id")] {
@@ -119,24 +135,34 @@ impl Session {
             list.push(json!({ "id": what, "name": what, "what": what, "value": m[now_at], "choices": choices }));
             self.plain.insert(what);
         }
-        self.tell(json!({ "agent_session": self.theirs, "options": opts }));
-        self.mood(None);
-        if self.get("can")["limits"] == true { self.request("quota/status", json!({}), Wait::Limits, None) }
-        self.go_on();
+        opts
     }
 
     /// An old session's own memory of itself: taken over only when it knows more than is known here.
     fn catch_up(&mut self) {
         let told = std::mem::take(&mut self.replay);
-        let (mut theirs, mut last) = (0, false);
+        let (mut theirs, mut last): (Vec<(String, Value)>, bool) = (vec![], false);
         for p in &told {
             let u = &p["update"];
             let mine = u["sessionUpdate"] == "user_message_chunk";
-            if mine && !last { theirs += 1 }
+            if mine && !last { theirs.push((String::new(), Value::Null)) }
+            if let Some(t) = theirs.last_mut() {
+                if mine { t.0 += u["content"]["text"].as_str().unwrap_or("") }
+                let back = &u["capabilities"]["rewind"];
+                if t.1.is_null() && u["cursorId"].as_str().is_some_and(|c| c.starts_with("before:")) && !back.is_null() && back != false { t.1 = u["cursorId"].clone() }
+            }
             if u["sessionUpdate"] != "cursor_update" { last = mine }
         }
-        let ours = self.book.store.each("entry").filter(|(_, e)| e["kind"] == "message" && e.get("task").is_none()).count();
-        if theirs <= ours { return }
+        let ours: Vec<(String, String, bool)> = self.book.store.each("entry").filter(|(_, e)| e["kind"] == "message" && e.get("task").is_none() && e.get("own").is_none())
+            .map(|(id, e)| (id.to_string(), prompt::plain(&e["parts"]), e.get("cursor").is_some())).collect();
+        if theirs.len() <= ours.len() {
+            // where one can go back to, only for a message that can't be taken for another
+            for (id, text, known) in &ours {
+                let same: Vec<_> = theirs.iter().filter(|t| t.0.trim() == text.trim()).collect();
+                if !known && same.len() == 1 && ours.iter().filter(|o| o.1.trim() == text.trim()).count() == 1 && !same[0].1.is_null() { self.book.set("entry", id, json!({ "cursor": same[0].1 })) }
+            }
+            return;
+        }
         for thing in ["entry", "question", "task"] {
             for id in self.book.store.each(thing).map(|(id, _)| id.to_string()).collect::<Vec<_>>() { self.book.change(Change::Remove(thing, id)) }
         }
@@ -184,8 +210,22 @@ impl Session {
         }
         json!({ "entry": id })
     }
-    fn prompt(&self, id: &str) -> (Value, Value) {
+    /// what is done from here on is done for this message
+    fn at(&mut self, id: &str) { self.reader.turn = id.into() }
+    fn prompt(&mut self, id: &str) -> (Value, Value) {
+        // (what one ran oneself since the last message goes with this one)
+        let ran: Vec<(String, String)> = self.book.store.each("entry").filter(|(_, e)| e.get("untold").is_some() && e["state"] != "running")
+            .map(|(id, e)| (id.to_string(), format!("<bash-input>{}</bash-input>\n<bash-stdout>{}</bash-stdout>", e["input"]["command"].as_str().unwrap_or(""), e["output"].as_str().unwrap_or("")))).collect();
         let parts = self.book.store.field(id, "parts");
+        let (mut prompt, meta) = self.built(parts);
+        if !ran.is_empty() {
+            let text = ran.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+            prompt.as_array_mut().expect("a list").insert(0, json!({ "type": "text", "text": text }));
+            for (id, _) in ran { self.book.set("entry", &id, json!({ "untold": null })) }
+        }
+        (prompt, meta)
+    }
+    fn built(&self, parts: &Value) -> (Value, Value) {
         (prompt::build(parts, self.get("folder").as_str().unwrap_or("/")), if self.get("can")["pastes"] == true { prompt::pastes(parts) } else { Value::Null })
     }
     fn queued(&self) -> Vec<String> {
@@ -193,12 +233,14 @@ impl Session {
     }
     /// the first message that waits goes, when nothing else runs
     fn go_on(&mut self) {
-        if self.prompting || !matches!(self.state(), "idle" | "working") || !self.alive { return }
+        if self.prompting || self.rewinding || !matches!(self.state(), "idle" | "working") || !self.alive { return }
         let Some(id) = self.queued().into_iter().next() else { return };
         self.reader.settle_all(&mut self.book);
         let last = self.book.store.each("entry").next_back().is_some_and(|(x, _)| x == id);
         if last { self.book.set("entry", &id, json!({ "state": "sent" })) } else { self.book.move_last("entry", &id, json!({ "state": "sent" })) }
         let (prompt, meta) = self.prompt(&id);
+        self.at(&id);
+        self.to_disk.push(Job::Look);
         self.prompting = true;
         self.tell(json!({ "since": now(), "tokens": null }));
         self.mood(None);
@@ -208,6 +250,7 @@ impl Session {
     fn landed(&mut self, id: &str) {
         if self.steered.remove(id).is_none() { return }
         self.reader.settle(&mut self.book, "");
+        self.at(id);
         self.book.move_last("entry", id, json!({ "state": "sent", "joined": true }));
     }
     /// what couldn't be sent is not lost
@@ -223,9 +266,11 @@ impl Session {
 
     fn turn_ended(&mut self, err: &Value, res: &Value) {
         self.prompting = false;
+        self.to_disk.append(&mut self.reader.disk);
+        self.to_disk.push(Job::Settle);
         self.reader.settle(&mut self.book, "");
         for id in self.steered.keys().cloned().collect::<Vec<_>>() { self.landed(&id) }
-        let open: Vec<String> = self.book.store.each("entry").filter(|(_, e)| e["kind"] == "tool" && e.get("state") == Some(&json!("running")) && e.get("runs").is_none() && e.get("task").is_none()).map(|(id, _)| id.into()).collect();
+        let open: Vec<String> = self.book.store.each("entry").filter(|(_, e)| e["kind"] == "tool" && e.get("state") == Some(&json!("running")) && e.get("runs").is_none() && e.get("task").is_none() && e.get("own").is_none()).map(|(id, _)| id.into()).collect();
         for id in open { self.book.set("entry", &id, json!({ "state": "done" })) }
         let error = said(err).or_else(|| match res["stopReason"].as_str() {
             Some("refusal") => Some("refused".into()),
@@ -257,6 +302,7 @@ impl Session {
                 if self.reader.deaf && p["sessionId"] == self.theirs { self.replay.push(p.clone()) }
                 self.reader.working = self.prompting;
                 self.reader.update(&mut self.book, p, &self.theirs);
+                self.to_disk.append(&mut self.reader.disk);
                 if self.alive && !self.reader.replaying && self.state() != "starting" { self.mood(None) }
             }
             "quota/status_update" | "_quota/status_update" => self.tell(json!({ "limits": p["pools"] })),
@@ -336,6 +382,30 @@ impl Session {
                 if let Some(r) = res["reason"].as_str() { answer = Err(r.into()) }
                 else if res["backgrounded"] == false && matches!(w.what, Wait::Background) { answer = Err("nothing running could go on by itself".into()) }
             }
+            Wait::Rewind(back) => {
+                self.rewinding = false;
+                let why = match res["reason"].as_str() { Some("busy") => "the agent is working", Some("backgroundWork") => "background work is still running", Some("beforeCompaction") => "the message is before a compaction", Some(r) => r, None => "the agent did not go back" };
+                if error.is_none() && res["rewound"] == true { return self.cut(back, w.ask) }
+                if error.is_none() { answer = Err(why.into()) }
+                self.go_on();
+            }
+            Wait::Anew(back) => {
+                self.rewinding = false;
+                if error.is_none() && res["sessionId"].is_string() {
+                    // (what one chose stays chosen)
+                    let was = self.get("options").clone();
+                    let mut is = self.offered(res);
+                    let mut other = vec![];
+                    for o in is.as_array_mut().into_iter().flatten() {
+                        let old = was.as_array().into_iter().flatten().find(|w| w["id"] == o["id"]).map_or(Value::Null, |w| w["value"].clone());
+                        if !old.is_null() && old != o["value"] && o["choices"].as_array().is_some_and(|c| c.iter().any(|c| c["value"] == old)) { o["value"] = old.clone(); other.push((o["id"].as_str().unwrap_or("").to_string(), old)) }
+                    }
+                    self.tell(json!({ "agent_session": self.theirs, "options": is, "context": null }));
+                    for (id, value) in other { self.option(&id, &value, None); }
+                    return self.cut(back, w.ask);
+                }
+                self.go_on();
+            }
             Wait::Limits => if res["pools"].is_array() { self.tell(json!({ "limits": res["pools"] })) },
         }
         if let Some(a) = w.ask { self.replies.push((a, answer)) }
@@ -347,6 +417,7 @@ impl Session {
     pub fn tick(&mut self) {
         let late: Vec<u64> = self.waiting.iter().filter(|(_, w)| w.until.is_some_and(|t| t < now())).map(|(id, _)| *id).collect();
         for id in late {
+            if self.waiting.get(&id).is_some_and(|w| matches!(w.what, Wait::Rewind(_) | Wait::Anew(_))) { self.rewinding = false; }
             if let Some(a) = self.waiting.get_mut(&id).and_then(|w| { w.until = None; w.ask.take() }) { self.replies.push((a, Err("the agent didn't answer in time".into()))); }
         }
     }
@@ -394,7 +465,47 @@ impl Session {
                 }
             }
             "question.dismiss" => if self.dismiss(&text("question")) { self.mood(None); Ok(json!({})) } else { Err("that question no longer waits".into()) },
-            "session.set" => return self.option(&text("option"), &x["value"], ask),
+            "session.set" => return self.option(&text("option"), &x["value"], Some(ask)),
+            "rewind.plan" => match self.way(&text("entry")) {
+                Err(e) => Err(e),
+                Ok((how, why)) => {
+                    let turns = self.turns(&text("entry"));
+                    // (one that came from the agent's memory has no time: what was done for it wasn't seen)
+                    let unseen = turns.iter().any(|t| self.book.store.field(t, "at").is_null());
+                    self.to_disk.push(Job::Plan { turns, answer: json!({ "how": how, "why": why, "unseen": unseen }), ask });
+                    return None;
+                }
+            },
+            "rewind.do" => {
+                let (id, files, talk) = (text("entry"), x.get("files") == Some(&json!(true)), x.get("conversation") == Some(&json!(true)));
+                let way = match self.way(&id) { Ok((how, _)) => how, Err(e) => return Some(Err(e)) };
+                let back = Back { entry: id.clone(), files };
+                if self.rewinding { return Some(Err("another rewind is not done yet".into())) }
+                if !talk {
+                    self.to_disk.push(Job::Back { turns: self.turns(&id), files, forget: false, answer: json!({}), ask: Some(ask) });
+                    return None;
+                }
+                if way == "none" { return Some(Err("the agent can't go back to this message".into())) }
+                if self.busy_beside() { return Some(Err("background work is still running".into())) }
+                self.rewinding = true;
+                if way == "cut" {
+                    let cursor = self.book.store.field(&id, "cursor").clone();
+                    self.request("_session/rewind", json!({ "sessionId": theirs, "cursorId": cursor }), Wait::Rewind(back), Some(ask));
+                } else {
+                    let folder = self.get("folder").clone();
+                    self.request("session/new", json!({ "cwd": folder, "mcpServers": [] }), Wait::Anew(back), Some(ask));
+                }
+                if let Some(w) = self.waiting.get_mut(&self.next) { w.until = Some(now() + REWIND) }
+                return None;
+            }
+            "shell.run" => {
+                let command = text("command").trim().to_string();
+                if command.is_empty() { return Some(Err("there is no command".into())) }
+                self.book.add("entry", 'e', json!({ "kind": "message", "at": now(), "parts": [{ "text": format!("!{command}") }], "state": "sent", "own": true }));
+                let id = self.book.add("entry", 'e', json!({ "kind": "tool", "at": now(), "name": "Bash", "what": "execute", "input": { "command": command }, "state": "running", "own": true, "untold": true }));
+                self.to_run.push((id.clone(), command));
+                Ok(json!({ "entry": id }))
+            }
             "session.rename" => { self.tell(json!({ "title": x["title"] })); Ok(json!({})) }
             "draft.save" => { self.tell(json!({ "draft": x["draft"] })); Ok(json!({})) }
             _ => Err(format!("{action} isn't done by a session")),
@@ -406,15 +517,59 @@ impl Session {
         self.book.set("question", id, json!({ "state": "dismissed" }));
         true
     }
-    fn option(&mut self, id: &str, value: &Value, ask: Ask) -> Option<Result<Value, String>> {
+
+    // back to before a message -----------------------------------------------------------------
+
+    /// How the agent can go back to before it: "cut" its conversation there, begin "anew" (it is the first), or "none" and why.
+    fn way(&self, id: &str) -> Result<(&'static str, Value), String> {
+        let e = self.book.store.get(id).filter(|e| e["kind"] == "message" && e.get("task").is_none() && e.get("own").is_none()).ok_or("that is no message to the agent")?;
+        if e["state"] != "sent" { return Err("the message is not sent yet".into()) }
+        let can = &self.get("can")["rewind"];
+        if *can == true && e.get("cursor").is_some() { return Ok(("cut", Value::Null)) }
+        let first = self.book.store.each("entry").find(|(_, e)| e["kind"] == "message" && e.get("task").is_none() && e.get("own").is_none()).is_some_and(|(x, _)| x == id);
+        if first { return Ok(("anew", Value::Null)) }
+        Ok(("none", if *can == true { json!("the agent can't go back to this message") } else { can.clone() }))
+    }
+    /// the messages from this one on
+    fn turns(&self, id: &str) -> Vec<String> {
+        self.book.store.from(id).into_iter().filter(|(t, x)| t == "entry" && self.book.store.field(x, "kind") == "message").map(|(_, x)| x).collect()
+    }
+    /// The agent is back there: so is the book.
+    fn cut(&mut self, back: Back, ask: Option<Ask>) {
+        let (turns, parts) = (self.turns(&back.entry), self.book.store.field(&back.entry, "parts").clone());
+        let waiting = self.queued();
+        for (thing, id) in self.book.store.from(&back.entry) {
+            let thing = match thing.as_str() { "entry" => "entry", "question" => "question", "task" => "task", _ => continue };
+            if !waiting.contains(&id) { self.book.change(Change::Remove(thing, id)) }
+        }
+        self.reader.forget(&self.book);
+        self.reader.turn.clear();
+        self.tell(json!({ "draft": { "parts": parts }, "ended": null, "took": null, "error": null, "used": now() }));
+        self.to_disk.push(Job::Back { turns, files: back.files, forget: true, answer: json!({ "parts": parts }), ask });
+        self.go_on();
+    }
+    /// What the disk's thread found.
+    pub fn found(&mut self, f: Found) {
+        match f {
+            Found::Changed { entry, files, overlap } => if self.book.store.get(&entry).is_some() {
+                self.book.set("entry", &entry, json!({ "changed": files, "overlap": if overlap { json!(true) } else { Value::Null } }));
+            },
+            Found::Answer(ask, r) => self.replies.push((ask, r)),
+        }
+    }
+    /// A command one ran oneself is over.
+    pub fn ran(&mut self, entry: &str, ok: bool, output: String) {
+        if self.book.store.get(entry).is_some() { self.book.set("entry", entry, json!({ "state": if ok { "done" } else { "failed" }, "output": output })) }
+    }
+    fn option(&mut self, id: &str, value: &Value, ask: Option<Ask>) -> Option<Result<Value, String>> {
         let o = self.get("options").as_array().and_then(|l| l.iter().find(|o| o["id"] == id));
         let Some(o) = o else { return Some(Err(format!("this agent has no option {id:?}"))) };
         if !o["choices"].as_array().is_some_and(|c| c.is_empty() || c.iter().any(|c| c["value"] == *value)) { return Some(Err(format!("{id} can't be {value}"))) }
         let (theirs, wait) = (self.theirs.clone(), Wait::Option(id.into(), value.clone()));
         match id {
-            "model" if self.plain.contains("model") => self.request("session/set_model", json!({ "sessionId": theirs, "modelId": value }), wait, Some(ask)),
-            "mode" if self.plain.contains("mode") => self.request("session/set_mode", json!({ "sessionId": theirs, "modeId": value }), wait, Some(ask)),
-            _ => self.request("session/set_config_option", json!({ "sessionId": theirs, "configId": id, "value": value }), wait, Some(ask)),
+            "model" if self.plain.contains("model") => self.request("session/set_model", json!({ "sessionId": theirs, "modelId": value }), wait, ask),
+            "mode" if self.plain.contains("mode") => self.request("session/set_mode", json!({ "sessionId": theirs, "modeId": value }), wait, ask),
+            _ => self.request("session/set_config_option", json!({ "sessionId": theirs, "configId": id, "value": value }), wait, ask),
         }
         None
     }

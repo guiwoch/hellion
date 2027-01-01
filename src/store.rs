@@ -72,6 +72,10 @@ impl Store {
     pub fn all(&self) -> Vec<Value> {
         self.order.iter().map(|(t, id)| json!({ "thing": t, "id": id, "set": self.things[id] })).collect()
     }
+    /// (thing, id) of this one and all after it
+    pub fn from(&self, id: &str) -> Vec<(String, String)> {
+        self.order.iter().skip_while(|(_, x)| x != id).cloned().collect()
+    }
     /// a name nothing here ever had
     pub fn fresh(&mut self, letter: char) -> String {
         self.highest += 1;

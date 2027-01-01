@@ -15,7 +15,8 @@
       "joined": "message, notice: it came while the agent worked", "cursor": "message: the agent can go back to before it",
       "text": "text, thought, compaction, notice", "live": "more of it is coming",
       "call": "tool: the agent's id of it", "name": "tool", "title": "tool", "what": "tool: read | edit | execute | …", "input": "tool: as the agent gave it",
-      "output": "tool", "diffs": "tool: [{ path, old, new }]", "where": "tool: [{ path, line }]", "runs": "tool: the task it started",
+      "output": "tool", "diffs": "tool: [{ path, old, new }]", "where": "tool: [{ path, line }]", "changed": "tool: [{ path, old, new, line }]: what a shell command changed on disk, as seen", "overlap": "tool: another command ran meanwhile, so some of it may be that one's",
+      "own": "message, tool: a command one ran oneself", "untold": "tool: the agent hears of it with the next message", "runs": "tool: the task it started",
       "trigger": "compaction: auto | manual", "before": "compaction: tokens", "after": "compaction: tokens", "took": "compaction: ms"
     },
     "question": {
@@ -42,6 +43,9 @@
     "message.take_back": { "about": "Take back a message that still waits", "takes": { "session": "text", "entry": "text" } },
     "turn.stop": { "about": "Interrupt the agent", "takes": { "session": "text" }, "when": ["working", "waiting"] },
     "turn.background": { "about": "Let running calls go on beside the conversation", "takes": { "session": "text" }, "when": ["working"], "ability": "background" },
+    "rewind.plan": { "about": "What going back to before a message would do: { how: cut | anew | none, why, unseen: files may have changed unnoticed, files: [{ path, do: restore | delete | skip, why, yours: changed since by another hand }] }", "takes": { "session": "text", "entry": "text" }, "when": ["idle"] },
+    "rewind.do": { "about": "Go back to before a message: the conversation, the files, or both. The message comes back as the draft", "takes": { "session": "text", "entry": "text", "conversation?": "any", "files?": "any" }, "when": ["idle"], "confirm": true },
+    "shell.run": { "about": "Run a command oneself, where the session works; the agent hears of it with the next message", "takes": { "session": "text", "command": "text" }, "when": ["idle", "working", "waiting"] },
     "question.answer": { "about": "Answer a question or an approval", "takes": { "session": "text", "question": "text", "answers": "list" } },
     "question.dismiss": { "about": "Leave it unanswered", "takes": { "session": "text", "question": "text" } },
     "task.stop": { "about": "End a task", "takes": { "session": "text", "task": "text" }, "ability": "tasks" }

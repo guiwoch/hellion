@@ -1,8 +1,9 @@
 //! What an agent says (ACP, and what some add to it) -> changes to the book. No processes, no waiting: a message in,
 //! changes out. What a text means, and how anything looks, is not decided here.
+use crate::disk::{Job, Was};
 use crate::store::{Book, now};
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct Stream {
@@ -21,6 +22,11 @@ pub struct Reader {
     pub working: bool,
     /// nothing said before is taken in: it is known already
     pub deaf: bool,
+    /// the message that is worked on: what is changed on disk is changed for it
+    pub turn: String,
+    pub disk: Vec<Job>,
+    shells: HashMap<String, bool>, // calls that are a shell's -> ended
+    told: HashSet<String>,         // calls of which the agent itself said how files were before
 }
 
 fn text_of(content: &Value) -> String {
@@ -132,7 +138,8 @@ impl Reader {
             "cursor_update" => {
                 let id = u["cursorId"].as_str().unwrap_or("");
                 if id.starts_with("before:") && u["capabilities"]["rewind"].as_bool() != Some(false) && !u["capabilities"]["rewind"].is_null() {
-                    let last = book.store.each("entry").filter(|(_, e)| e["kind"] == "message").next_back().map(|(id, _)| id.to_string());
+                    if self.deaf { return } // (of old times: see Session::catch_up)
+                    let last = book.store.each("entry").filter(|(_, e)| e["kind"] == "message" && e.get("own").is_none()).next_back().map(|(id, _)| id.to_string());
                     if let Some(last) = last.filter(|l| book.store.field(l, "cursor").is_null()) { book.set("entry", &last, json!({ "cursor": id })) }
                 }
             }
@@ -166,18 +173,58 @@ impl Reader {
             let out = if !text.is_empty() { text } else if let Some(s) = u["rawOutput"].as_str() { s.into() } else if u["rawOutput"].is_null() { String::new() } else { u["rawOutput"].to_string() };
             f.insert("output".into(), out.into());
         }
-        match known {
-            Some(id) => book.set("entry", &id, f.into()),
+        let id = match known {
+            Some(id) => { book.set("entry", &id, f.into()); id }
             None => {
                 entry.extend([("kind".into(), "tool".into()), ("call".into(), call.into()), ("state".into(), "running".into())]);
                 entry.extend(f);
                 let id = book.add("entry", 'e', entry.into());
-                self.calls.insert(call.into(), id);
+                self.calls.insert(call.into(), id.clone());
                 if let Some(n) = book.store.field(task, "tools").as_u64().or((!task.is_empty()).then_some(0)) {
                     if book.store.get(task).is_some() { book.set("task", task, json!({ "tools": n + 1 })) }
                 }
+                id
             }
+        };
+        if !self.replaying && !self.turn.is_empty() { self.touched(book, u, call, &id) }
+    }
+
+    /// What a call may do to files, for disk.rs.
+    fn touched(&mut self, book: &Book, u: &Value, call: &str, entry: &str) {
+        let e = |f: &str| book.store.field(entry, f).clone();
+        let (name, what, title, input) = (e("name"), e("what"), e("title"), e("input"));
+        let is = |v: &Value, all: &[&str]| v.as_str().is_some_and(|v| all.contains(&v));
+        let (done, turn, call) = (matches!(u["status"].as_str(), Some("completed" | "failed")), self.turn.clone(), call.to_string());
+        let shell = self.shells.contains_key(&call) || is(&name, &["Bash"]) || name.is_null() && (is(&what, &["execute"]) || is(&title, &["run_command", "bash", "terminal"]));
+        if shell {
+            if !done && !self.shells.contains_key(&call) { self.shells.insert(call.clone(), false); self.disk.push(Job::Begin { call: call.clone() }) }
+            if let Some(ended) = self.shells.get_mut(&call).filter(|ended| !**ended) {
+                let words = |v: &Value| v.as_array().map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).or(v.as_str().map(String::from));
+                if let Some(text) = words(&input["command"]).or(words(&input["CommandLine"])) { self.disk.push(Job::Command { call: call.clone(), text }) }
+                if done { *ended = true; self.disk.push(Job::End { call, entry: entry.into(), turn }) }
+            }
+            return;
         }
+        let edit = is(&what, &["edit"]) || is(&name, &["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+        let named = ["file_path", "Path", "notebook_path"].iter().find_map(|k| input[*k].as_str()).or(u["locations"][0]["path"].as_str()).map(String::from);
+        if let Some(path) = named.clone().filter(|_| edit && !done) { self.disk.push(Job::Before { call: call.clone(), path }) }
+        if let Some(files) = u["_meta"]["hellion"]["files"].as_array() {
+            self.told.insert(call.clone());
+            let files = files.iter().filter_map(|f| Some((f["path"].as_str()?.to_string(), if f["type"] == "create" { Was::Absent } else { f["originalFile"].as_str().map_or(Was::Unknown("its old contents were not reported"), |t| Was::Text(t.into())) }))).collect();
+            self.disk.push(Job::Told { turn, call, files });
+        } else if u["status"] == "completed" && !self.told.contains(&call) {
+            let diffs: Vec<_> = u["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "diff")
+                .filter_map(|c| Some((c["path"].as_str()?.to_string(), c["oldText"].as_str().map(String::from), c["newText"].as_str()?.to_string()))).collect();
+            if edit || !diffs.is_empty() { self.disk.push(Job::Edited { turn, call, diffs, named: named.filter(|_| edit) }) }
+        }
+        // (what it changed is its own, and no shell's)
+        if done && !is(&what, &["read", "search", "fetch", "think"]) && !is(&name, &["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite", "AskUserQuestion", "ExitPlanMode", "BashOutput"]) { self.disk.push(Job::Look) }
+    }
+    /// what is gone from the book is known no more
+    pub fn forget(&mut self, book: &Book) {
+        self.calls.retain(|_, e| book.store.get(e).is_some());
+        self.tasks.retain(|_, t| book.store.get(t).is_some());
+        self.compactions.retain(|_, e| book.store.get(e).is_some());
     }
 
     fn task(&mut self, book: &mut Book, u: &Value, kind: &str) {

@@ -12,7 +12,7 @@ fn daemon(name: &str, linger: &'static str) -> Daemon {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("store")).unwrap();
     let agent = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/agent.py");
-    std::fs::write(dir.join("providers.json"), json!({ "fake": { "command": ["python3", agent] }, "options": { "command": ["python3", agent, "options"] } }).to_string()).unwrap();
+    std::fs::write(dir.join("providers.json"), json!({ "fake": { "command": ["python3", agent] }, "options": { "command": ["python3", agent, "options"] }, "back": { "command": ["python3", agent, "options", "back"] } }).to_string()).unwrap();
     let child = start(&dir, linger);
     Daemon { dir, child, linger }
 }
@@ -264,6 +264,115 @@ fn one_from_elsewhere_goes_on_here_as_who_it_was() {
     a.say("env WHO ; env HOME");
     a.done();
     assert!(a.told().last().unwrap().contains("meNone"), "{:?}", a.told());
+}
+
+fn in_folder(d: &Daemon, a: &mut Client, provider: &str) -> (PathBuf, String) {
+    let work = d.dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("a.txt"), "first").unwrap();
+    let id = a.ask("session.new", json!({ "provider": provider, "folder": work })).unwrap()["session"].as_str().unwrap().to_string();
+    a.join(&id, None);
+    a.until("idle");
+    (work, id)
+}
+fn message(a: &Client, text: &str) -> String { a.things.iter().find(|(_, t)| t["kind"] == "message" && t["parts"][0]["text"].as_str().unwrap().contains(text)).unwrap().0.clone() }
+
+#[test]
+fn back_to_before_a_message_with_its_files() {
+    let d = daemon("back", "60000");
+    let mut a = d.client();
+    let (work, id) = in_folder(&d, &mut a, "back");
+    let read = |f: &str| std::fs::read_to_string(work.join(f)).ok();
+    a.say("say hello");
+    a.done();
+    a.say("write a.txt second ; write new.txt x ; sh echo third > a.txt; echo y > made.txt");
+    a.done();
+    while !a.things.iter().any(|(_, t)| t["changed"].is_array()) { a.next(); }
+    a.say("sh rm new.txt");
+    a.done();
+    while a.things.iter().filter(|(_, t)| t["changed"].is_array()).count() < 2 { a.next(); }
+    let second = message(&a, "second");
+    let plan = a.ask("rewind.plan", json!({ "entry": second })).unwrap();
+    assert_eq!(plan, json!({ "how": "cut", "why": null, "unseen": false, "files": [{ "path": "a.txt", "do": "restore" }, { "path": "made.txt", "do": "delete" }] }));
+    // the files alone
+    assert_eq!(a.ask("rewind.do", json!({ "entry": message(&a, "rm new"), "files": true })).unwrap(), json!({ "files": { "restored": 1, "removed": 0, "not": [] } }));
+    assert_eq!((read("new.txt").unwrap().as_str(), read("a.txt").unwrap().as_str()), ("x", "third\n"));
+    // all of it, and a new start between
+    a.ask("session.close", json!({})).unwrap();
+    a.ask("session.open", json!({})).unwrap();
+    a.until("idle");
+    let r = a.ask("rewind.do", json!({ "entry": second, "files": true, "conversation": true })).unwrap();
+    assert_eq!(r["files"], json!({ "restored": 1, "removed": 2, "not": [] }));
+    assert_eq!((read("a.txt").unwrap().as_str(), read("new.txt"), read("made.txt")), ("first", None, None));
+    assert_eq!(a.told(), ["message sent: say hello", "text: hello"]);
+    assert_eq!(a.get("session", "draft")["parts"], r["parts"]);
+    // the agent has forgotten too, and what is said next can be gone back from as well
+    a.say("say other");
+    a.done();
+    let sid = a.get("session", "agent_session").as_str().unwrap().to_string();
+    let theirs = std::fs::read_to_string(d.dir.join("store").join(&sid)).unwrap();
+    assert!(!theirs.contains("second") && theirs.contains("other"), "{theirs}");
+    assert_eq!(a.ask("rewind.plan", json!({ "entry": message(&a, "other") })).unwrap()["how"], "cut");
+    a.ask("session.close", json!({})).unwrap();
+    a.ask("session.forget", json!({})).unwrap();
+    assert!(!d.dir.join("sessions").join(format!("{id}.files")).exists());
+}
+
+#[test]
+fn back_to_the_first_begins_anew_and_keeps_what_was_chosen() {
+    let d = daemon("anew", "60000");
+    let mut a = d.client();
+    in_folder(&d, &mut a, "options"); // (one that can't go back by itself)
+    a.ask("session.set", json!({ "option": "model", "value": "huge" })).unwrap();
+    while a.get("session", "options")[1]["value"] != "high" { a.next(); }
+    let sid = a.get("session", "agent_session");
+    a.say("say one");
+    a.done();
+    a.say("say two");
+    a.done();
+    let plan = a.ask("rewind.plan", json!({ "entry": message(&a, "two") })).unwrap();
+    assert_eq!((&plan["how"], &plan["why"]), (&json!("none"), &json!("this agent can't go back to an earlier message")));
+    assert!(a.ask("rewind.do", json!({ "entry": message(&a, "two"), "conversation": true })).is_err());
+    assert_eq!(a.told().len(), 4, "nothing is hidden that the agent still knows");
+    a.ask("rewind.do", json!({ "entry": message(&a, "one"), "conversation": true })).unwrap();
+    assert!(a.told().is_empty() && a.get("session", "agent_session") != sid);
+    a.say("say again");
+    a.done();
+    let o = a.get("session", "options");
+    assert_eq!((&o[0]["value"], &o[1]["value"]), (&json!("huge"), &json!("high")));
+}
+
+#[test]
+fn where_one_can_go_back_to_is_not_mixed_up() {
+    let d = daemon("cursor", "60000");
+    let mut a = d.client();
+    in_folder(&d, &mut a, "back");
+    for t in ["say one", "say two", "say two", "say four"] { a.say(t); a.done(); }
+    let all = |a: &Client| a.things.iter().filter(|(_, t)| t["kind"] == "message").map(|(_, t)| t["cursor"].clone()).collect::<Vec<_>>();
+    let was = all(&a);
+    assert_eq!(was, [json!("before:1"), json!("before:2"), json!("before:3"), json!("before:4")]);
+    a.ask("session.close", json!({})).unwrap();
+    a.ask("session.open", json!({})).unwrap();
+    a.until("idle");
+    assert_eq!(all(&a), was);
+}
+
+#[test]
+fn a_command_of_ones_own_is_told_with_the_next_message() {
+    let d = daemon("own", "60000");
+    let mut a = d.client();
+    in_folder(&d, &mut a, "fake");
+    a.ask("shell.run", json!({ "command": "cat a.txt; echo; false" })).unwrap();
+    while !a.things.iter().any(|(_, t)| t["kind"] == "tool" && t["state"] == "failed") { a.next(); }
+    a.say("say hm");
+    a.done();
+    let sid = a.get("session", "agent_session").as_str().unwrap().to_string();
+    let theirs = std::fs::read_to_string(d.dir.join("store").join(sid)).unwrap();
+    assert!(theirs.contains("<bash-input>cat a.txt; echo; false</bash-input>\\n<bash-stdout>first</bash-stdout>"), "{theirs}");
+    a.say("say more");
+    a.done();
+    assert!(a.things.iter().all(|(_, t)| t["untold"].is_null()));
+    assert!(a.ask("rewind.plan", json!({ "entry": message(&a, "!cat") })).is_err());
 }
 
 #[test]
