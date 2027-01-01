@@ -64,7 +64,7 @@ function D:frame(now)
   for _, v in ipairs(self.views) do v:hold(now) end
   local refused = c:apply(q)
   for _, x in ipairs(q) do
-    if x.keys then for _, v in ipairs(self.views) do v.input:learn(x.keys) end end
+    if type(x.keys) == "table" then for _, v in ipairs(self.views) do v.input:learn(x.keys) end end
   end
   c:release(function(n, text)
     local pace = motion.paces[n.data.pace]

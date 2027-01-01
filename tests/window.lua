@@ -309,6 +309,13 @@ T.done({
     T.eq(vim.bo[v.buf].modifiable, false)
     vim.cmd("enew") T.eq({ vim.go.scrolloff, vim.go.wrap, vim.go.list }, before)
   end },
+  { "keys: taken away from a node, the window goes on", function()
+    vim.v.errmsg = ""
+    local d, v = doc({}, { { set = "a", kind = "text", text = "one", keys = { q = "close" } } }) all(d)
+    d:apply({ { set = "a", text = "two", keys = vim.NIL } }) all(d)
+    same(v)
+    T.eq(d.content.nodes.a.data.keys, nil)
+  end },
   { "random changes in a window: still, right, and without an error", function()
     vim.v.errmsg = ""
     for seed = 1, 10 do
