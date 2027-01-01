@@ -4,7 +4,7 @@
 --   "answer" (text): what one was asked to write (box:ask); "leave"; "changed": for saving the draft
 local engine, draft = require("engine"), require("hellion.ui.draft")
 local api = vim.api
-local B = { MOST = 8 } -- (rows: of the box, and of the menu)
+local B = { MOST = 8, MENU = 12 } -- (rows: of the box, and of the menu)
 B.__index = B
 local pastes, marks = api.nvim_create_namespace("hellion.pasted"), api.nvim_create_namespace("hellion.box")
 
@@ -92,6 +92,19 @@ function B:unask()
   self.on("unasked")
 end
 
+-- a message back in the box, above what is being written there. parts: as the daemon has them
+function B:before(d)
+  if not self:empty() then
+    local now, at = self:draft(), #d.lines + 1
+    local n = 0
+    for k in pairs(d.images or {}) do n = math.max(n, tonumber(k)) end
+    vim.list_extend(d.lines, { "" })
+    for _, l in ipairs(now.lines) do d.lines[#d.lines + 1] = l:gsub("%[Image #(%d+)%]", function(k) return now.images[k] and ("[Image #%d]"):format(k + n) end) end
+    for k, f in pairs(now.images) do d.images[tonumber(k) + n] = f end
+    for _, p in ipairs(now.pastes) do d.pastes[#d.pastes + 1] = { p[1] + at, p[2], p[3] + at, p[4] } end
+  end
+  self:restore(d)
+end
 function B:focus() api.nvim_set_current_win(self.win) vim.cmd("startinsert!") end
 
 function B:send()
@@ -129,7 +142,7 @@ function B:draw_menu()
   local m = self.menu
   if #m.found == 0 then return self:shut() end
   local wide = api.nvim_win_get_width(self.win)
-  local nodes = draft.menu(m.found, m.chosen, wide, B.MOST, engine.blocks)
+  local nodes = draft.menu(m.found, m.chosen, wide, math.max(1, math.min(B.MENU, api.nvim_win_get_position(self.win)[1] - 1)), engine.blocks)
   local at = { relative = "win", win = self.win, anchor = "SW", row = 0, col = 0, width = wide, height = #nodes, style = "minimal", focusable = false, zindex = 60 }
   if not m.win then
     at.noautocmd = true
@@ -150,6 +163,14 @@ function B:suggest()
     self.menu.found, self.menu.chosen, self.menu.typed = draft.matching(self.commands(), typed, vim.fn.matchfuzzy), 1, typed
   end
   self:draw_menu()
+end
+-- there are other commands than before
+function B:recount()
+  self:mark()
+  local was = self.menu.chosen > 1 and self.menu.found[self.menu.chosen] -- (the first is nobody's choice)
+  self.menu.typed = nil
+  self:suggest()
+  for i, c in ipairs(self.menu.found) do if was and c.name == was.name and i ~= self.menu.chosen then self.menu.chosen = i return self:draw_menu() end end
 end
 function B:take()
   local c = self.menu.found[self.menu.chosen]

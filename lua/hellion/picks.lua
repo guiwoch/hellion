@@ -1,5 +1,6 @@
 -- The lists one picks from, out of a session's facts: model, mode and other options, settings, usage. Plain data in, plain data out.
--- Each is a panel (see ui/panel.lua) whose items carry `act`, done by app.lua: { "set", option, value }, { "open", list, option }, { "sessions" } (the launcher), { "new" }.
+-- Each is a panel (see ui/panel.lua) whose items carry `act`, done by app.lua: { "set", option, value }, { "open", list, option }, { "sessions" } (the launcher), { "new" },
+-- { "account", folder or false for the usual one }. s: the session's facts, and accounts (see provider.lua) where there are any.
 -- nil and a word: why there is nothing to show.
 local reading = require("hellion.reading")
 local P = {}
@@ -52,6 +53,16 @@ function P.beside(s, by)
   return o and o.choices[1] and { "set", o.id, o.choices[1].value }
 end
 
+function P.account(s)
+  if #(s.accounts or {}) == 0 then return nil, "The agent has no accounts to choose from" end
+  local p = { title = ("Account (%s)"):format(s.provider), items = {}, sel = 1 }
+  for i, a in ipairs(s.accounts) do
+    if a.current then p.sel = i end
+    p.items[i] = { label = a.name, desc = a.about, current = a.current, act = { "account", a.folder or false } }
+  end
+  return p
+end
+
 function P.settings(s)
   local items, seen = {}, {}
   local function add(label, desc, ...) items[#items + 1] = { label = label, desc = desc, act = { ... } } end
@@ -63,6 +74,7 @@ function P.settings(s)
   option(find(s, "model"), "model") option(effort(s)) option(find(s, "mode"), "mode") option(find(s, "fast"))
   for _, o in ipairs(s.options or {}) do option(o) end
   if s.limits then add("Usage", "plan limits", "open", "usage") end
+  for _, a in ipairs(s.accounts or {}) do if a.current then add("Account", a.label, "open", "account") end end
   add("Sessions", "switch to another", "sessions")
   return { title = "Settings", items = items, sel = 1 }
 end
@@ -85,6 +97,39 @@ end
 local LISTS = { usage = "usage", config = "settings", settings = "settings", resume = "sessions", sessions = "sessions" }
 local OPTIONS = { model = "model", effort = "effort", mode = "mode", fast = "fast" }
 local ANEW = { clear = true, reset = true, new = true }
+-- name, what it does, what it takes, its other names, whether there is such a thing now (nil: always)
+local OWN = {
+  { "model", "Model and effort", "[name]", {}, function(s) return find(s, "model") end },
+  { "effort", "Effort", "[level]", {}, effort },
+  { "mode", "Permission mode", "[name]", {}, function(s) return find(s, "mode") end },
+  { "fast", "Fast mode", "[on|off]", {}, function(s) return find(s, "fast") end },
+  { "account", "Account the agent runs on", "[name]", {}, function(s) return #(s.accounts or {}) > 0 end },
+  { "usage", "Usage of the plan", nil, {}, function(s) return s.limits end },
+  { "settings", "Settings of the session", nil, { "config" } },
+  { "sessions", "All sessions", nil, { "resume" } },
+  { "clear", "New session in the same folder", nil, { "new", "reset" } },
+}
+-- all one can type after "/": Hellion's own, then the agent's. { name, desc, hint, also }, see ui/draft.lua
+function P.commands(s)
+  local out, ours = {}, {}
+  local function put(name, desc, hint, also) ours[name] = true out[#out + 1] = { name = name, desc = desc, hint = hint, also = also } end
+  for _, c in ipairs(OWN) do
+    if not c[5] or c[5](s) then
+      put(c[1], c[2], c[3])
+      for _, n in ipairs(c[4]) do put(n, c[2], c[3], true) end
+    end
+  end
+  for _, c in ipairs(s.commands or {}) do if not ours[c.name] then put(c.name, c.about or "", c.takes) end end
+  return out
+end
+
+-- the account meant by a word: its name, a part of what is said of it, or "next"
+local function account(s, arg)
+  local low = arg:lower()
+  for i, a in ipairs(s.accounts) do if a.current and (low == "next" or low == "toggle" or low == "switch" or low == "-") then return s.accounts[i % #s.accounts + 1] end end
+  for _, a in ipairs(s.accounts) do if a.name:lower() == low then return a end end
+  for _, a in ipairs(s.accounts) do if (a.name .. " " .. a.about):lower():find(low, 1, true) then return a end end
+end
 function P.command(s, text)
   local name, arg = text:match("^/([%w_%-]+)%s*(.-)%s*$")
   name = name and name:lower()
@@ -93,6 +138,12 @@ function P.command(s, text)
   if ANEW[name] and arg == "" then
     if s.state == "working" or s.state == "waiting" then return nil, ("/%s: not while the agent is working"):format(name) end
     return { "new" }
+  end
+  if name == "account" and #(s.accounts or {}) > 0 then
+    if arg == "" then return { "open", "account" } end
+    local a = account(s, arg)
+    if not a then return nil, "No such account: " .. arg end
+    return { "account", a.folder or false }
   end
   local what = OPTIONS[name]
   local o = what and (what == "effort" and effort(s) or find(s, what))

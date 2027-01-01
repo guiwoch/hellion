@@ -23,6 +23,20 @@ function M.env(provider, folder)
   return env
 end
 function M.account(provider) local a = accounts.current(provider) return a and a.config_dir end
+-- the accounts an agent can run as, for one that runs in such an env: { { name, about, label, folder = nil for the usual one, current }, … }
+function M.accounts(provider, env)
+  local now = M.folder(provider, env)
+  return vim.tbl_map(function(a)
+    return { name = a.name, about = accounts.describe(a), label = accounts.label(a) or a.name, folder = a.config_dir, current = (a.config_dir or "") == (now or "") }
+  end, accounts.list(provider))
+end
+-- the one it runs as, as ui/bar.lua wants it; nil when there is nothing to tell apart
+function M.who(provider, env)
+  local now = M.folder(provider, env) or ""
+  for _, a in ipairs(accounts.list(provider)) do
+    if (a.config_dir or "") == now then return accounts.visible(a) and { name = a.name, short = accounts.short(a), email = a.email, usual = a.is_default } or nil end
+  end
+end
 -- the account folder in such an env, as a session keeps it
 function M.folder(provider, env) local a = accounts.providers[provider] return a and env and env[a.env] end
 return M

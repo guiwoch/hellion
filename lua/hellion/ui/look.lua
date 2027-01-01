@@ -43,7 +43,8 @@ local function banded(data, width, at, bar)
   return L
 end
 
--- What you sent, its bar in the two cells before the text. data: text, right (its time), bar, base (highlights), quotes { [i] = open }
+-- What you sent, its bar in the two cells before the text. data: text, right (its time), bar, base (highlights), quotes { [i] = open },
+-- choices { items = { label, … }, sel, notes = { { text, warn }, … } } (see panel.lua)
 blocks.add("hellion.message", function(data, text, width, indent)
   local L = banded(data, width, indent, "▍ ")
   local room = math.max(1, width - indent - M.TEXT)
@@ -97,6 +98,24 @@ blocks.add("hellion.message", function(data, text, width, indent)
         for k = from, #L.rows do L.marks[k] = { quote = quotes } end
       end
     else wrapped((vim.trim(s):gsub("%[Image #(%d+)%]", "[Image\194\160#%1]")), data.base) end
+  end
+  local c = data.choices or { items = {} }
+  if c.items[1] then L.add("") end
+  for i, label in ipairs(c.items) do
+    local on, number = i == c.sel, i .. ". "
+    local s = (on and "❯ " or "  ") .. number .. label
+    L.add(s, on and { 0, #s, "HellionPick" } or { 2, 2 + #number, "HellionDim", 2 + #number, #s, "HellionUser" }, nil, nil, on and "HellionPick" or nil)
+    L.marks[#L.rows] = { item = i }
+  end
+  if c.notes and c.notes[1] then L.add("") end
+  for _, n in ipairs(c.notes or {}) do
+    local t = "  " .. n[1]
+    local p = blocks.wrap(t, math.max(10, room - 6))
+    if blocks.width(t) <= room then p = { 1, #t } end
+    for i = 1, #p, 2 do
+      local row = (i > 1 and "      " or "") .. t:sub(p[i], p[i + 1])
+      L.add(row, { 0, #row, n.warn and "HellionWarn" or "HellionDim" })
+    end
   end
   L.add("", nil, nil, blocks.NOT)
   return L.rows, L.spans, L.over, nil, L.join, L.marks

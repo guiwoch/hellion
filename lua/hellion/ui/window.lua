@@ -2,7 +2,7 @@
 -- what one wants of the agent goes outside (opts.on).
 local engine = require("engine")
 local talk, sync, passing = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing")
-local status, panel = require("hellion.ui.status"), require("hellion.ui.panel")
+local status = require("hellion.ui.status")
 local acts, ask, look = require("hellion.ui.acts"), require("hellion.ui.ask"), require("hellion.ui.look")
 local W = {}
 W.__index = W
@@ -86,20 +86,28 @@ function W:panel(p)
   if was and was ~= p and was.closed then was.closed() end
   if p then
     vim.api.nvim_set_current_win(self.view.win)
-    self.doc:go(self.view, "panel", p.usage and 1 or panel.FIRST + p.sel, true)
-  end
+    self:to_choice()
+  elseif was and was.into and acts.find(self.state, was.into) then self.doc:go(self.view, was.into) end
+end
+-- the cursor on what is selected
+function W:to_choice()
+  local p = self.state.panel
+  self.doc:go(self.view, p.into or "panel", p.items[1] and not p.usage and function(mark) return mark and mark.item == p.sel end or 1, true)
 end
 -- what it says changed while it is open. x: fields that are others now
 function W:repanel(x)
-  for k, v in pairs(x) do self.state.panel[k] = v end
+  local p = self.state.panel
+  local had = p.items[1]
+  for k, v in pairs(x) do p[k] = v end
   self:draw("at once")
+  if p.items[1] and not had then self:to_choice() end
 end
 -- the cursor is what selects
 function W:over()
   local p = self.state.panel
   if not p or p.usage then return end
   local id, mark = self.doc:at(self.view)
-  if id == "panel" and mark and mark.item ~= p.sel then p.sel = mark.item self:draw("at once") end
+  if id == (p.into or "panel") and mark and mark.item ~= p.sel then p.sel = mark.item self:draw("at once") end
 end
 function W:pick(i)
   local p = self.state.panel

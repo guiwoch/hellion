@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 ulimit -t 120 # (seconds of work for each: nothing that hangs stays behind)
 bad=0
-if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" lua/hellion/reading.lua lua/hellion/picks.lua lua/hellion/daemon/things.lua; then echo "FAIL reading, picks and things are data in, data out: they may not touch nvim"; bad=1; fi
+if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" lua/hellion/reading.lua lua/hellion/picks.lua lua/hellion/rewind.lua lua/hellion/daemon/things.lua; then echo "FAIL reading, picks, rewind and things are data in, data out: they may not touch nvim"; bad=1; fi
 for f in launcher turns conversation sync passing ask acts status draft bar panel; do
   if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" "lua/hellion/ui/$f.lua"; then echo "FAIL $f.lua is data in, data out: it may not touch nvim"; bad=1; fi
 done

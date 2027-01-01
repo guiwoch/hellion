@@ -21,8 +21,9 @@ local item = {}
 local function images(it, s) return it.images and some(#it.images, "image") .. " · <leader>ap · " .. s or s end
 
 function item.user(it, add, s)
+  local choices, label, keys = panel.inside(s, it.id)
   add(it.id, { kind = "hellion.message", turn = "roll", stop = it.kind ~= "pending" and "message" or nil, indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
-    right = (s.closed[it.id] and "folded · " or "") .. images(it, it.ts .. " ") })
+    choices = choices, keys = keys, right = (label or "") .. (s.closed[it.id] and "folded · " or "") .. images(it, it.ts .. " ") })
 end
 function item.queued(it, add, s)
   add(it.id, { kind = "hellion.message", turn = "roll", stop = it.kind ~= "pending" and "message" or nil, indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],

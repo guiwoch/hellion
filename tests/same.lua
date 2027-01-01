@@ -124,7 +124,11 @@ local function compare(name, cols, state)
     if x.speed then S.speed_text = function() return x.speed end end
   end
   local p = state.panel
-  if p then
+  if p and p.into then
+    local files, never = {}, #p.items
+    for _, f in ipairs(state.plan.files) do files[#files + 1] = { path = f.path, action = f["do"], why = f.why } end
+    for _, it in ipairs(state.items) do if it.id == p.into then S.rewind = { item = it, sel = p.sel, state = never > 0 and "choose" or "finding", options = vim.tbl_map(function(x) return x.label end, p.items), files = files[1] and files, note = not files[1] and "no code changed since" or nil } end end
+  elseif p then
     S.panel = { kind = p.usage and "usage" or "pick", title = p.title, subtitle = p.more, sel = p.sel, footer = p.side and ("j/k move · <CR>/1-9 pick · ←/→ %s · Esc close"):format(p.side),
       items = vim.tbl_map(function(x) return { label = x.label, desc = x.desc, current = x.current, pct = x.used } end, p.items) }
     if p.extra then
@@ -207,6 +211,14 @@ local function panel(name, cols, x) CASES[#CASES + 1] = { name, cols, { items = 
 panel("picking", 90, { title = "Model", side = "effort", sel = 3, items = { { label = "Default", desc = "the plan's own" }, { label = "Opus", desc = "for hard things", current = true }, { label = "Haiku", desc = ("quick "):rep(30) },
   { label = "d" }, { label = "e" }, { label = "f" }, { label = "g" }, { label = "h" }, { label = "i" }, { label = "the tenth", desc = ("long "):rep(30) } }, extra = { { "  Effort:  ", "HellionDim" }, { "low", "HellionDim" }, { " · ", "HellionRule" }, { "[high]", "HellionHeading" } } })
 panel("usage", 90, { title = "Usage", usage = true, items = { { label = "5 hours", used = 96, desc = "96% used · resets 01:20" }, { label = "Week", used = 45, desc = "45% used" }, { label = "Spend", desc = "none" } } })
+local function rewinding(name, cols, id, sel, files)
+  local plan = { how = "cut", files = files }
+  local items, notes = require("hellion.rewind").choices(plan, ITEMS, id)
+  CASES[#CASES + 1] = { name, cols, { plan = plan, panel = { into = id, items = sel and items or {}, notes = sel and notes, sel = sel or 1, label = sel and "rewind to before this · <CR> pick · x cancel · " or "rewind · finding… · x cancel · " } } }
+end
+rewinding("rewind, files", 110, "u1", 2, { { path = "lua/a_b_c.lua", ["do"] = "restore" }, { path = "new.lua", ["do"] = "delete" }, { path = "~/x.bin", ["do"] = "skip", why = "too large" } })
+rewinding("rewind, no files", 90, "u2", 1, {})
+rewinding("rewind, finding", 90, "u2", nil, {})
 local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
 if path then -- a real one: folded and open
   ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)

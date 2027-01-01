@@ -64,11 +64,11 @@ function M.place(lines, off)
 end
 
 -- the commands for what was typed after "/", the best first: the same, begins so, a part begins so, has it, and only when
--- none does, alike (fuzzy(names, typed) -> names). commands: { { name, desc, hint }, … }
+-- none does, alike (fuzzy(names, typed) -> names). commands: { { name, desc, hint, also = true: another name of one, only found by typing }, … }
 function M.matching(commands, typed, fuzzy)
   local low, tiers, rest, by = typed:lower(), { {}, {}, {}, {} }, {}, {}
   for _, c in ipairs(commands) do
-    if not by[c.name] then
+    if not by[c.name] and not (c.also and low == "") then
       by[c.name] = c
       local n = c.name:lower()
       local t = n == low and 0 or n:sub(1, #low) == low and 1 or n:find("[:%-]" .. vim.pesc(low)) and 2 or n:find(low, 1, true) and 3
@@ -81,7 +81,7 @@ function M.matching(commands, typed, fuzzy)
   return out
 end
 
--- the menu of them, as nodes for the engine: at most `most` rows, the chosen one in sight
+-- the menu of them, as nodes for the engine: at most `most` rows, the chosen one in sight; when there are more, which one of how many it is
 function M.menu(found, chosen, width, most, wide)
   local high = math.min(most, #found)
   local top = math.max(1, math.min(chosen - math.floor(high / 2), #found - high + 1))
@@ -91,7 +91,7 @@ function M.menu(found, chosen, width, most, wide)
   for i = top, top + high - 1 do
     local name = "/" .. found[i].name
     local short = wide.fit(name, names)
-    out[#out + 1] = { set = "row" .. i - top + 1, kind = "line", band = i == chosen and { "PmenuSel", 0 } or vim.NIL, parts = {
+    out[#out + 1] = { set = "row" .. i - top + 1, kind = "line", right = i == chosen and #found > high and { { ("%d/%d "):format(i, #found), "PmenuSel" } } or vim.NIL, band = i == chosen and { "PmenuSel", 0 } or vim.NIL, parts = {
       { " ", "HellionDim" }, { short .. (" "):rep(names - wide.width(short) + 2), "HellionCommand" }, { found[i].desc or "", "HellionDim", cut = true } } }
   end
   return out

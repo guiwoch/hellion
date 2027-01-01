@@ -70,6 +70,7 @@ function L:read(data)
     local ok, m = pcall(vim.json.decode, data:sub(from, e - 1))
     from = e + 1
     if ok then
+      if type(m.no) == "string" and m.no:find("^there is no action") then m.no = "The running daemon is an older version without this function. Restart required: helliond do daemon.stop" end
       local cb = m.re and self.waiting[m.re]
       if cb then self.waiting[m.re] = nil cb(m.ok, m.no)
       elseif not m.re then self.opts.news(m) end

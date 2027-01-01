@@ -61,4 +61,23 @@ eq({ picks.command(facts, "/model hai") }, { { "set", "model", "h" } }, "a comma
 eq({ picks.command(facts, "/clear") }, { { "new" } }, "anew") eq({ picks.command(facts, "/fast") }, {}, "not ours") eq({ picks.command(facts, "/model none") }, {}, "no such model: the agent's")
 eq((picks.command({ state = "working" }, "/clear")), nil, "not while it works")
 eq(reading.draft({ parts = { { text = "a\nb " }, { image = "/f" }, { paste = "x\ny" } } }), { lines = { "a", "b [Image #1]x", "y" }, images = { "/f" }, pastes = { { 1, 12, 2, 1 } }, cursor = { 3, 1 } }, "what came back, in the box again")
+local known = vim.tbl_extend("force", facts, { commands = { { name = "model", about = "theirs" }, { name = "compact", about = "shorten", takes = "[what]" }, { name = "config", about = "theirs" } },
+  accounts = { { name = "default", about = "a@b.c", label = "a@b.c", current = true }, { name = "work", about = "d@e.f", label = "work (d@e.f)", folder = "/w" } } })
+eq(vim.tbl_map(function(c) return c.name .. (c.also and "*" or "") end, picks.commands(known)), { "model", "effort", "account", "usage", "settings", "config*", "sessions", "resume*", "clear", "new*", "reset*", "compact" }, "ours, then theirs; none twice")
+eq(vim.tbl_map(function(c) return c.name end, picks.commands({})), { "settings", "config", "sessions", "resume", "clear", "new", "reset" }, "before the agent is there")
+local match = require("hellion.ui.draft").matching
+eq({ #match(picks.commands(known), "", nil), match(picks.commands(known), "res", nil)[1].name }, { 8, "resume" }, "other names are found by typing only")
+eq({ picks.command(known, "/account WORK"), picks.command(known, "/account next"), picks.command(known, "/account d@e"), picks.command(known, "/account") }, { { "account", "/w" }, { "account", "/w" }, { "account", "/w" }, { "open", "account" } }, "an account")
+eq({ picks.command(known, "/account nobody") }, { nil, "No such account: nobody" }, "no such account")
 print("ok   the lists to pick from, the commands for them")
+-- going back
+local choices = require("hellion.rewind").choices
+local function labels(...) return vim.tbl_map(function(x) return x.label end, (choices(...))) end
+local said = { { id = "u", kind = "user", ts = "10:00" }, { id = "t", kind = "tool" }, { id = "o", kind = "user", own = true }, { id = "v", kind = "user", ts = "" } }
+eq(labels({ how = "cut", files = { { path = "a", ["do"] = "restore" } } }, said, "u"), { "Restore code and conversation", "Restore conversation", "Restore code", "Never mind" }, "all of it")
+eq(labels({ how = "anew", files = { { path = "a", ["do"] = "skip" } } }, said, "u"), { "Restore conversation", "Never mind" }, "a file that is lost is nothing to restore")
+eq(labels({ how = "none", files = {} }, said, "u"), { "Edit message", "Never mind" }, "an agent that can't")
+eq(select(2, choices({ how = "cut", files = {} }, said, "u")), { { "drops conversation from 10:00 (2 turns, 1 tool call)", warn = true }, { "code: no code changed since" } }, "what goes")
+eq(select(2, choices({ how = "cut", files = {} }, said, "v"))[1], { "drops conversation (this turn)" }, "the last one")
+eq({ require("hellion.rewind").done({ restored = 1, removed = 2, ["not"] = { "x (gone)" } }) }, { "1 file restored, 2 files deleted, not restored: x (gone)", true }, "said after")
+print("ok   going back: what is offered, what it says")

@@ -48,7 +48,8 @@ local function shell_programs(cmd)
   return #out > 0 and out or nil
 end
 
-local function unified_diff(path, old_text, new_text)
+-- line: where in the file the texts begin (1)
+local function unified_diff(path, old_text, new_text, line)
   local ok, raw = pcall(vim.text.diff, old_text or "", new_text or "", { result_type = "unified", ctxlen = 2 })
   if not ok or type(raw) ~= "string" or raw == "" then return nil, 0, 0 end
   local hunks, cur, old_s, new_s = {}, nil, 1, 1
@@ -57,7 +58,7 @@ local function unified_diff(path, old_text, new_text)
     local os_s, ns_s = l:match("^@@ %-(%d+),?%d* %+(%d+),?%d* @@")
     if os_s then
       if cur and #cur > 0 then hunks[#hunks + 1] = { old = old_s, new = new_s, lines = cur } end
-      old_s, new_s, cur = tonumber(os_s), tonumber(ns_s), {}
+      old_s, new_s, cur = tonumber(os_s) + (line or 1) - 1, tonumber(ns_s) + (line or 1) - 1, {}
     elseif cur and l ~= "" and not l:match("^\\ No newline") then
       cur[#cur + 1] = l
       if l:sub(1, 1) == "+" then add_n = add_n + 1
@@ -77,11 +78,11 @@ local function lang_of(path) return path and path ~= "" and vim.filetype.match({
 
 local function diffs_of(t)
   local out, add, rm = {}, 0, 0
-  local function put(path, old, new)
-    local d, a, r = unified_diff(path, old, new)
+  local function put(path, old, new, line)
+    local d, a, r = unified_diff(path, old, new, line)
     if d then out[#out + 1] = d[1] add, rm = add + a, rm + r end
   end
-  for _, d in ipairs(t.diffs or {}) do put(d.path, d.old, d.new) end
+  for _, d in ipairs(t.changed or t.diffs or {}) do put(d.path, d.old, d.new, d.line) end
   local i = type(t.input) == "table" and t.input or {}
   if #out > 0 then return out, add, rm end
   if i.Target and i.Replacement then put(i.Path, i.Target, i.Replacement)
@@ -120,6 +121,11 @@ function item.tool(t, things)
   end
   x.diff, x.add, x.rm = diffs_of(t)
   if not x.diff then x.add, x.rm = nil, nil end
+  if x.diff and t.changed then -- (a command that edited files is an edit)
+    local names = vim.tbl_map(function(d) return vim.fs.basename(d.file) end, x.diff)
+    x.via, x.via_overlap, x.name = x.name, t.overlap, "Edit"
+    x.hint = table.concat(names, ", ") .. (x.hint ~= "" and " · " .. x.hint or "")
+  end
   if t.state ~= "running" then
     local body = t.output or ""
     x.output = { lang = name == "Read" and lang or "", body = body:match("^```[%w_-]*\n(.*)\n```%s*$") or body, error = t.state == "failed" or nil }
@@ -145,7 +151,7 @@ local function text_of(t)
 end
 function item.message(t)
   local text, images = text_of(t)
-  return { kind = t.state == "queued" and "pending" or t.joined and "queued" or "user", text = text, images = images }
+  return { kind = t.state == "queued" and "pending" or t.joined and "queued" or "user", text = text, images = images, own = t.own }
 end
 function item.text(t) return { kind = "text", text = t.text, live = t.live } end
 function item.thought(t) return { kind = "thought", text = t.text, live = t.live } end
