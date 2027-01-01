@@ -1,5 +1,5 @@
--- The lists one picks from, out of a session's facts: model, mode and other options, settings, usage, sessions. Plain data in, plain data out.
--- Each is a panel (see ui/panel.lua) whose items carry `act`, done by app.lua: { "set", option, value }, { "open", list, option }, { "join", session }, { "new" }.
+-- The lists one picks from, out of a session's facts: model, mode and other options, settings, usage. Plain data in, plain data out.
+-- Each is a panel (see ui/panel.lua) whose items carry `act`, done by app.lua: { "set", option, value }, { "open", list, option }, { "sessions" } (the launcher), { "new" }.
 -- nil and a word: why there is nothing to show.
 local reading = require("hellion.reading")
 local P = {}
@@ -54,15 +54,15 @@ end
 
 function P.settings(s)
   local items, seen = {}, {}
-  local function add(label, desc, ...) items[#items + 1] = { label = label, desc = desc, act = { "open", ... } } end
+  local function add(label, desc, ...) items[#items + 1] = { label = label, desc = desc, act = { ... } } end
   local function option(o, list)
     if not o or seen[o.id] or #(o.choices or {}) == 0 then return end
     seen[o.id] = true
-    add(o.name or o.id, value(o), list or "option", not list and o.id or nil)
+    add(o.name or o.id, value(o), "open", list or "option", not list and o.id or nil)
   end
   option(find(s, "model"), "model") option(effort(s)) option(find(s, "mode"), "mode") option(find(s, "fast"))
   for _, o in ipairs(s.options or {}) do option(o) end
-  if s.limits then add("Usage", "plan limits", "usage") end
+  if s.limits then add("Usage", "plan limits", "open", "usage") end
   add("Sessions", "switch to another", "sessions")
   return { title = "Settings", items = items, sel = 1 }
 end
@@ -81,31 +81,6 @@ function P.usage(s, _, now)
   return { title = "Usage", items = items, usage = true }
 end
 
-local function age(ms, now)
-  local s = math.max(0, now - (ms or 0) / 1000)
-  for _, u in ipairs({ { 86400, "d" }, { 3600, "h" }, { 60, "min" } }) do if s >= u[1] then return ("%d %s ago"):format(math.floor(s / u[1]), u[2]) end end
-  return "now"
-end
-local STATES = { working = "working", waiting = "waiting for an answer", starting = "starting", failed = "failed" }
--- x: { list = as the daemon lists them, id = this one's }. Those of this folder come first, each part by last use
-function P.sessions(s, x, now)
-  local items, sel = { { label = "New session", desc = (s.provider or "") .. " · " .. vim.fs.basename(s.folder or ""), act = { "new" } } }, 1
-  for _, here in ipairs({ true, false }) do
-    for _, one in ipairs(x.list) do
-      local f = one.set
-      if (f.folder == s.folder) == here then
-        local about = { f.provider or "?" }
-        if not here then about[#about + 1] = vim.fs.basename(f.folder or "") end
-        about[#about + 1] = STATES[f.state]
-        about[#about + 1] = age(f.used, now)
-        items[#items + 1] = { label = f.title and f.title:gsub("%s+", " ") or "Untitled", desc = table.concat(about, " · "), current = one.session == x.id, act = { "join", one.session } }
-        if one.session == x.id then sel = #items end
-      end
-    end
-  end
-  return { title = "Sessions", items = items, sel = sel }
-end
-
 -- a message that is for Hellion and not for the agent: what to do, or nil. no: why it can't be done
 local LISTS = { usage = "usage", config = "settings", settings = "settings", resume = "sessions", sessions = "sessions" }
 local OPTIONS = { model = "model", effort = "effort", mode = "mode", fast = "fast" }
@@ -114,7 +89,7 @@ function P.command(s, text)
   local name, arg = text:match("^/([%w_%-]+)%s*(.-)%s*$")
   name = name and name:lower()
   if not name or text:find("\n") then return nil end
-  if LISTS[name] and (arg == "" or LISTS[name] ~= "sessions") then return { "open", LISTS[name] } end
+  if LISTS[name] and (arg == "" or LISTS[name] ~= "sessions") then return LISTS[name] == "sessions" and { "sessions" } or { "open", LISTS[name] } end
   if ANEW[name] and arg == "" then
     if s.state == "working" or s.state == "waiting" then return nil, ("/%s: not while the agent is working"):format(name) end
     return { "new" }

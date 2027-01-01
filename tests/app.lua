@@ -5,7 +5,8 @@ if vim.fn.executable(daemon) == 0 then print("skip  no daemon to try it with") o
 local home = vim.fn.tempname()
 vim.fn.mkdir(home .. "/store", "p")
 vim.fn.writefile({ vim.json.encode({ fake = { command = { "python3", vim.fs.dirname(daemon) .. "/../../tests/agent.py" } }, options = { command = { "python3", vim.fs.dirname(daemon) .. "/../../tests/agent.py", "options" } } }) }, home .. "/providers.json")
-local env = { HELLION_HOME = home, HELLION_PROVIDERS = home .. "/providers.json", AGENT_STORE = home .. "/store", HELLION_LINGER_MS = "500" }
+local env = { HELLION_HOME = home, HELLION_PROVIDERS = home .. "/providers.json", AGENT_STORE = home .. "/store", HELLION_LINGER_MS = "500",
+  HELLION_SESSIONS_STATE = home .. "/state.json", HELLION_CLAUDE_DIRS = home .. "/none", HELLION_NO_AGY = "1", HERDR_ENV = "" }
 local function window()
   local nvim = vim.fn.jobstart({ "nvim", "--clean", "--embed", "--headless", "-n" }, { rpc = true, env = env })
   local w = {}
@@ -21,6 +22,7 @@ local function window()
       vim.o.termguicolors, vim.o.lines, vim.o.columns, vim.g.mapleader = true, 50, 100, " "
       require("hellion.markdown").highlights()
       require("engine").motion.on = false
+      opts.root = root
       a = require("hellion.app").open(opts)]], root, engine, opts)
   end
   return w
@@ -92,15 +94,25 @@ try("from session to session in one window, each with its own draft", function()
   local first = two.lua("return a.id")
   two.press("i") two.press("say from the first") two.press("<C-s>")
   until_("answered", function() return two.text():find("\nfrom the first", 1, true) and two.state() == "idle" end, two.text)
-  two.press("i") two.press("half of it") two.press("<Esc>") two.press("<C-k>") two.lua("vim.api.nvim_set_current_win(a.screen.win)")
+  two.press("i") two.press("half of it") two.press("<Esc>") two.lua("vim.api.nvim_set_current_win(a.screen.win)")
   two.press(" al")
-  until_("the list", function() return two.text():find("New session", 1, true) and two.text():find("half a sen", 1, true) == nil end, two.text)
-  two.press("1")
+  local function list() return two.lua("return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\\n')") end
+  until_("the list", function() return list():find("New session", 1, true) and list():find("▸ ○ say from the first", 1, true) end, list)
+  two.press("<Esc>")
+  until_("back from it", function() return list():find("from the first", 1, true) and not list():find("New session", 1, true) end, list)
+  two.press(" al")
+  until_("again", function() return list():find("● allow", 1, true) or list():find("say one", 1, true) end, list)
+  two.lua("vim.fn.search('say one')") two.press("<CR>")
+  until_("the other one", function() return two.lua("return a.id") == id and two.text():find("the end\n", 1, true) end, two.text)
+  two.lua("a:switch({ session = ... })", first)
+  until_("the first, and its draft", function() return two.lua("return a.id") == first and two.state() == "idle" and two.lua("return a.screen.box:lines()[1]") == "half of it" end, two.text)
+  two.press("i") two.press("<C-u>/clear") two.press("<C-s>")
   until_("a new one", function() return two.lua("return a.id") ~= first and two.state() == "idle" end, two.text)
   eq(two.text():find("from the first", 1, true), nil, "nothing of the other")
   eq(two.lua("return a.screen.box:empty()"), true, "nor what was being written")
-  two.lua("a:switch(...)", first)
-  until_("back", function() return two.text():find("\nfrom the first", 1, true) and two.lua("return a.screen.box:lines()[1]") == "half of it" end, function() return two.text() .. vim.inspect(two.lua("return a.screen.box:lines()")) end)
+  two.lua("a.screen.box:set('')")
+  two.lua("a:switch({ session = ... })", first)
+  until_("back", function() return two.text():find("\nfrom the first", 1, true) end, function() return two.text() .. vim.inspect(two.lua("return a.screen.box:lines()")) end)
 end)
 pcall(one.close) pcall(two.close)
 vim.wait(900) -- (the agent and the daemon end by themselves)

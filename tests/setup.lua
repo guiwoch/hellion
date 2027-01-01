@@ -5,15 +5,16 @@ local daemon = vim.env.DAEMON or vim.fs.dirname(root) .. "/hellion-daemon/target
 if vim.fn.executable(daemon) == 0 then print("skip  no daemon to start it with") os.exit(0) end
 local home = vim.fn.tempname()
 vim.fn.mkdir(home .. "/store", "p")
-vim.fn.writefile({ vim.json.encode({ fake = { command = { "python3", vim.fs.dirname(daemon) .. "/../../tests/agent.py" } } }) }, home .. "/providers.json")
+vim.fn.writefile({ vim.json.encode({ claude = { command = { "python3", vim.fs.dirname(daemon) .. "/../../tests/agent.py" } } }) }, home .. "/providers.json")
 local sock = home .. "/nvim"
 local env = { TERM = "xterm-256color", COLORTERM = "truecolor", NVIM_LISTEN_ADDRESS = sock, NVIM = "", TMUX = "", HERDR_ENV = "", HELLION_HOME = home, HELLION_DAEMON = daemon,
-  HELLION_PROVIDERS = home .. "/providers.json", AGENT_STORE = home .. "/store", HELLION_LINGER_MS = "300" }
-local job = vim.fn.jobstart({ root .. "/hellion-next", "fake", home }, { pty = true, width = 100, height = 40, env = env })
+  HELLION_PROVIDERS = home .. "/providers.json", AGENT_STORE = home .. "/store", HELLION_LINGER_MS = "300",
+  HELLION_SESSIONS_STATE = home .. "/state.json", HELLION_CLAUDE_DIRS = home .. "/none", HELLION_NO_AGY = "1" }
+local job = vim.fn.jobstart({ root .. "/hellion-next", home }, { pty = true, width = 100, height = 40, env = env })
 local ch
 vim.wait(5000, function() local ok, c = pcall(vim.fn.sockconnect, "pipe", sock, { rpc = true }) ch = ok and c > 0 and c or nil return ch ~= nil end, 20)
 assert(ch, "it doesn't start")
-vim.wait(5000, function() return vim.fn.rpcrequest(ch, "nvim_exec_lua", "return package.loaded['hellion.setup'] ~= nil and require('hellion.setup').app ~= nil", {}) end, 20)
+vim.wait(5000, function() return vim.fn.rpcrequest(ch, "nvim_exec_lua", "return package.loaded['hellion.setup'] ~= nil and require('hellion.setup').launcher ~= nil", {}) end, 20)
 local function lua(code, ...) return vim.fn.rpcrequest(ch, "nvim_exec_lua", code, { ... }) end
 local function press(k, ms) vim.fn.rpcrequest(ch, "nvim_input", k) vim.wait(ms or 60) end
 local function screen() return lua("vim.cmd.redraw() local o = {} for y = 1, vim.o.lines do local t = {} for x = 1, vim.o.columns do t[x] = vim.fn.screenstring(y, x) end o[y] = table.concat(t):gsub('%s+$', '') end return table.concat(o, '\\n')") end
@@ -27,6 +28,13 @@ local function try(name, fn)
 end
 local STATE = "return (require('hellion.setup').app.things:get('session') or {}).state"
 
+try("the list of sessions first; a new one from there", function()
+  until_("the list", function() return screen():find("+ New session", 1, true) and screen():find("no matching sessions", 1, true) end)
+  press("n") until_("which agent", function() return screen():find("❯ 1. claude", 1, true) end)
+  press("1") vim.wait(200)
+  if lua("return require('hellion.setup').app == nil") then press("1") end -- (several accounts on this computer: the first)
+  until_("open", function() return lua("return require('hellion.setup').app ~= nil and vim.o.laststatus == 0 and #vim.api.nvim_list_tabpages() == 1") end)
+end)
 try("starts, with nothing of one's own nvim, and without a word", function()
   until_("idle", function() return lua(STATE) == "idle" end)
   local own = lua("return { vim.fn.stdpath('config'), vim.fn.stdpath('data') .. '/site' }")

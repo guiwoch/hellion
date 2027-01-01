@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.." || exit 1
 ulimit -t 120 # (seconds of work for each: nothing that hangs stays behind)
 bad=0
 if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" lua/hellion/reading.lua lua/hellion/picks.lua lua/hellion/daemon/things.lua; then echo "FAIL reading, picks and things are data in, data out: they may not touch nvim"; bad=1; fi
-for f in turns conversation sync passing ask acts status draft bar panel; do
+for f in launcher turns conversation sync passing ask acts status draft bar panel; do
   if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" "lua/hellion/ui/$f.lua"; then echo "FAIL $f.lua is data in, data out: it may not touch nvim"; bad=1; fi
 done
 if grep -rn "set_extmark\|buf_set_lines\|set_virtual" lua/hellion/ui | grep -v "ui/box.lua"; then echo "FAIL only the engine draws (but for the box one types in)"; bad=1; fi
@@ -14,6 +14,7 @@ nvim --clean --headless -l tests/parts.lua || bad=1
 nvim --clean --headless -l tests/typing.lua & pids=$!
 nvim --clean --headless -l tests/app.lua & pids="$pids $!"
 nvim --clean --headless -l tests/setup.lua & pids="$pids $!"
+nvim --clean --headless -l tests/screen.lua tests/launcher.lua 100 60 & pids="$pids $!"
 for n in 1 2 3 4 5 6 7; do nvim --clean --headless -l tests/gallery.lua $n & pids="$pids $!"; done
 tests/same.sh & pids="$pids $!"
 for seed in 1 2 3; do nvim --clean --headless -l tests/steps.lua $seed & pids="$pids $!"; done

@@ -53,13 +53,10 @@ local facts = { provider = "claude", folder = "/a/here", state = "idle", limits 
   { id = "model", what = "model", name = "Model", value = "o", choices = { { value = "o", name = "Opus" }, { value = "h", name = "Haiku" } } },
   { id = "e", what = "thought_level", name = "Effort", value = "low", choices = { { value = "low", name = "Low" }, { value = "high", name = "High" } } } } }
 eq({ picks.beside(facts, 1), picks.beside(facts, -1) }, { { "set", "e", "high" } }, "more effort; less there is not")
-eq(vim.tbl_map(function(x) return { x.label, x.act } end, picks.settings(facts).items), { { "Model", { "open", "model" } }, { "Effort", { "open", "option", "e" } }, { "Usage", { "open", "usage" } }, { "Sessions", { "open", "sessions" } } }, "settings")
+eq(vim.tbl_map(function(x) return { x.label, x.act } end, picks.settings(facts).items), { { "Model", { "open", "model" } }, { "Effort", { "open", "option", "e" } }, { "Usage", { "open", "usage" } }, { "Sessions", { "sessions" } } }, "settings")
 local at = reading.iso("2026-01-01T10:00:00Z")
 eq(picks.usage(facts, nil, at - 60).items, { { label = "5 hours", used = 41.6, desc = "42% used · resets " .. os.date("%H:%M", at) } }, "usage")
 eq({ picks.usage({}, nil, 0) }, { nil, "The agent has not reported usage yet" }, "no usage")
-local all = { { session = "1", set = { provider = "agy", folder = "/b/there", title = "far", used = 0, state = "working" } }, { session = "2", set = { provider = "claude", folder = "/a/here", used = 0 } } }
-local list = picks.sessions(facts, { list = all, id = "2" }, 7200)
-eq(vim.tbl_map(function(x) return x.label .. "|" .. x.desc end, list.items), { "New session|claude · here", "Untitled|claude · 2 h ago", "far|agy · there · working · 2 h ago" }, "sessions, this folder's first") eq(list.sel, 2, "this one")
 eq({ picks.command(facts, "/model hai") }, { { "set", "model", "h" } }, "a command that sets") eq({ picks.command(facts, "/effort") }, { { "open", "option", "effort" } }, "one that asks")
 eq({ picks.command(facts, "/clear") }, { { "new" } }, "anew") eq({ picks.command(facts, "/fast") }, {}, "not ours") eq({ picks.command(facts, "/model none") }, {}, "no such model: the agent's")
 eq((picks.command({ state = "working" }, "/clear")), nil, "not while it works")

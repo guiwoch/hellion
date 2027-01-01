@@ -11,10 +11,7 @@ end
 -- How each provider's agent is started, as the daemon reads it. Returns the file.
 local function providers(root, home)
   local file = home .. "/providers.json"
-  local text = vim.json.encode({
-    claude = { command = { "node", root .. "/adapters/claude/hellion-claude-acp.mjs" } },
-    fake = { command = { "python3", root .. "/tests/fake/acp_agent.py" } },
-  })
+  local text = vim.json.encode(require("hellion.provider").commands(root))
   local f = io.open(file)
   local was = f and f:read("a")
   if f then f:close() end
@@ -26,7 +23,7 @@ local function providers(root, home)
   return file
 end
 
--- What to open is in HELLION_SESSION, else HELLION_PROVIDER and HELLION_FOLDER (see hellion-next).
+-- What to open is in HELLION_SESSION, else HELLION_PROVIDER and HELLION_FOLDER (see hellion-next). Without a provider one is asked.
 local function asked()
   local x = {}
   for _, k in ipairs({ "session", "provider", "folder" }) do
@@ -35,7 +32,7 @@ local function asked()
     vim.env[name] = nil -- (an nvim within this one is not asked the same)
   end
   if x.session then return { session = x.session } end
-  return { provider = x.provider or "claude", folder = x.folder or vim.fn.getcwd() }
+  return { provider = x.provider, folder = x.folder or vim.fn.getcwd() }
 end
 
 function M.start(root)
@@ -44,10 +41,18 @@ function M.start(root)
   require("hellion.ui.motion").setup("snappy")
   if vim.env.HELLION_GALLERY then M.gallery = require("hellion.gallery").start() return end
   local open = asked()
+  open.root = root
   local own = vim.fs.joinpath(vim.fs.dirname(root), "hellion-daemon/target/release/helliond")
   open.daemon = { vim.env.HELLION_DAEMON or vim.uv.fs_stat(own) and own or "helliond" }
   open.env = { HELLION_PROVIDERS = vim.env.HELLION_PROVIDERS or providers(root, require("hellion.daemon.link").home()) }
-  M.app = require("hellion.app").open(open)
+  local function go() M.app = require("hellion.app").open(open) end
+  if open.session or open.provider then return go() end
+  vim.o.titlestring = "hellion sessions"
+  M.launcher = require("hellion.launcher").open({ root = root, folder = open.folder, daemon = open.daemon, env = open.env, on_open = function(x)
+    M.launcher = nil
+    open = vim.tbl_extend("force", open, x)
+    go()
+  end })
 end
 
 return M

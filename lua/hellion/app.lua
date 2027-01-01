@@ -1,11 +1,12 @@
 -- One session in this nvim: the daemon's news in, what one wants out. Draws nothing and decides nothing itself:
 -- link and things bring it, reading gives it meaning, ui/screen shows it.
 local link, things, reading = require("hellion.daemon.link"), require("hellion.daemon.things"), require("hellion.reading")
-local speed, picks = require("hellion.speed"), require("hellion.picks")
+local speed, picks, provider = require("hellion.speed"), require("hellion.picks"), require("hellion.provider")
 local A = {}
 A.__index = A
 
--- opts: provider, folder (a new session) or session (an old one); daemon (its command), env
+-- opts: what to open: provider, folder (a new session), and agent_session, title (one the agent has already), or session (one the daemon has);
+-- agent_env, when it is to run otherwise than usual (see provider.lua); daemon (its command), env (the daemon's), root (Hellion's folder)
 function A.open(opts)
   local a = setmetatable({ opts = opts, things = things.new(), speed = speed.new(), id = opts.session, folder = opts.folder or vim.fn.getcwd() }, A)
   a.reading = reading.new(a.things)
@@ -22,7 +23,8 @@ function A:up()
   if self.id then return self:join() end
   if self.beginning then return end
   self.beginning = true
-  self.link:ask("session.new", { provider = self.opts.provider, folder = self.folder }, function(x, no)
+  local o, name = self.opts, self.opts.provider
+  self.link:ask("session.new", { provider = name, folder = self.folder, agent_session = o.agent_session, title = o.title, env = o.agent_env or provider.env(name, provider.account(name)) }, function(x, no)
     self.beginning = false
     if no then return self.screen:show({ status = { state = "error", error = no } }) end
     self.id, self.found = x.session, true
@@ -51,9 +53,14 @@ function A:join()
     if first then self.screen:to_end() end
     local s = self.things:get("session") or {}
     if first and s.draft and self.screen.box:empty() then self.screen.box:restore(reading.draft(s.draft)) end
-    if s.state == "off" and not self.woken then
-      self.woken = true
-      self.link:ask("session.open", { session = self.id })
+    if self.woken then return end
+    self.woken = true
+    local env = self.opts.agent_env
+    local function open() self.link:ask("session.open", { session = id, env = env }) end
+    if s.state == "off" then open()
+    elseif env and provider.folder(s.provider, s.env) ~= provider.folder(s.provider, vim.tbl_map(function(v) return v ~= vim.NIL and v or nil end, env)) then -- (running as somebody else)
+      if s.state == "working" or s.state == "waiting" then return vim.notify("The account changes only between turns", vim.log.levels.WARN) end
+      self.link:ask("session.close", { session = id }, function(_, why) if why then return vim.notify(why, vim.log.levels.WARN) end open() end)
     end
   end)
 end
@@ -103,12 +110,6 @@ function A:ask(what, x, done) self.link:ask(what, vim.tbl_extend("force", { sess
 
 -- a list to pick from, at the conversation's end (see picks.lua)
 function A:list(name, what)
-  if name == "sessions" and type(what) ~= "table" then
-    return self.link:ask("sessions", {}, function(x, no)
-      if no then return vim.notify(no, vim.log.levels.WARN) end
-      self:list("sessions", { list = x.sessions, id = self.id })
-    end)
-  end
   local p, no = picks[name](self.things:get("session") or {}, what, os.time())
   if not p then return vim.notify(no) end
   p.pick = function(i) self:act(p.items[i].act) end
@@ -129,25 +130,35 @@ function A:act(act)
   local what, x, y = unpack(act)
   if what == "set" then self:ask("session.set", { option = x, value = y })
   elseif what == "open" then self:list(x, y)
-  elseif what == "join" then self:switch(x)
-  elseif what == "new" then self:switch(nil) end
+  elseif what == "sessions" then self:sessions()
+  elseif what == "new" then
+    local s = self.things:get("session") or {}
+    self:switch({ provider = s.provider, folder = s.folder, agent_env = provider.env(s.provider, provider.folder(s.provider, s.env)) })
+  end
 end
 
--- to another session in the same window; none: a new one like this. The one left goes on by itself.
-function A:switch(id)
-  if id and id == self.id or self.beginning then return end
-  local s = self.things:get("session") or {}
+-- to another session in the same window. x: what to open, as in A.open. The one left goes on by itself.
+function A:switch(x)
+  if self.beginning then return end
+  if x.session and x.session == self.id and not x.agent_env then return end
   if self.id then
     self:save()
     self.link:ask("leave", { session = self.id }, function() end)
   end
-  self.opts.provider, self.folder = s.provider or self.opts.provider, s.folder or self.folder
-  self.id, self.found, self.woken = id, id ~= nil, false
+  for _, k in ipairs({ "provider", "folder", "session", "agent_session", "title", "agent_env" }) do self.opts[k] = x[k] end
+  self.folder = x.folder or self.folder
+  self.id, self.found, self.woken = x.session, x.session ~= nil, false
   self.things, self.speed = things.new(), speed.new()
   self.reading = reading.new(self.things)
   self.asked_branch, self.its_branch = nil, nil
-  self.screen:fresh({ label = s.provider, cwd = s.folder })
+  self.screen:fresh({ label = x.provider, cwd = self.folder })
   self:up()
+end
+-- the list of all there are, over this one
+function A:sessions()
+  local s = self.things:get("session") or {}
+  require("hellion.launcher").open({ root = self.opts.root, folder = s.folder or self.folder, current = s.agent_session, daemon = self.opts.daemon, env = self.opts.env,
+    on_open = function(x) self:switch(x) end, on_close = function() end })
 end
 function A:save()
   if self.id and self.things.n > 0 and not self.screen.box.asked then
@@ -179,7 +190,8 @@ function DO.answer(a, it, picks)
 end
 function DO.stop(a) a:ask("turn.stop") end
 function DO.background(a) a:ask("turn.background") end
-for _, name in ipairs({ "model", "mode", "settings", "sessions" }) do DO[name] = function(a) a:list(name) end end
+function DO.sessions(a) a:sessions() end
+for _, name in ipairs({ "model", "mode", "settings" }) do DO[name] = function(a) a:list(name) end end
 function DO.changed(a)
   if a.saving then return end
   a.saving = true

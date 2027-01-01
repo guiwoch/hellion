@@ -242,6 +242,8 @@ local function without_herdr(env)
   return env
 end
 
+M.live_sessions = live_sessions
+
 function M.setup()
   if not active() then
     if pane and pane ~= "" then events.on("provider_env", without_herdr) end
