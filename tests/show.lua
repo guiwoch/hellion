@@ -19,14 +19,15 @@ local function play()
   local from = #all
   while from > 1 and all[from].kind ~= "user" do from = from - 1 end
   local items = vim.list_slice(all, 1, from)
-  w:show({ items = items, working = true }, "at once")
+  local began = os.time()
+  w:show({ items = items, working = true, status = { state = "working", since = began, activity = "thinking" } }, "at once")
   w.doc:to_end(w.view)
   local i, at, cur = from + 1, 1, nil
   playing = vim.uv.new_timer()
   playing:start(600, 50, vim.schedule_wrap(function()
     if not playing then return end
     local it = all[i]
-    if not it then playing:close() playing = nil return w:show({ working = false }) end
+    if not it then playing:close() playing = nil return w:show({ working = false, status = { state = "done", took = os.time() - began } }) end
     if it.kind == "text" or it.kind == "thought" then
       if not cur then cur = vim.tbl_extend("force", it, { text = "", live = true }) items[#items + 1] = cur end
       at = math.min(#it.text, at + 12)
@@ -40,9 +41,18 @@ local function play()
 end
 
 local WAYS, way = { "snappy", "expressive", "minimal", "off" }, 1
-w = require("hellion.ui.window").new({ items = all, label = "claude", model = { name = "Opus", effort = "high" }, cwd = vim.fn.getcwd(),
-  keys = { p = "play", m = "move", q = "quit" }, on = function(what)
-    if what == "quit" then vim.cmd("qa!") elseif what == "play" then play()
-    elseif what == "move" then way = way % #WAYS + 1 moves.setup(WAYS[way]) vim.notify(WAYS[way]) end
-  end })
+local function on(what, x)
+  if what == "quit" then vim.cmd("qa!") elseif what == "play" then play()
+  elseif what == "move" then way = way % #WAYS + 1 moves.setup(WAYS[way]) vim.notify(WAYS[way])
+  elseif what == "send" then
+    all[#all + 1] = { id = "sent" .. #all, kind = "user", ts = os.date("%H:%M"), text = x.text }
+    w:show({ items = all }) w.doc:to_end(w.view)
+    return true
+  end
+end
+local s = require("hellion.ui.screen").new({ items = all, label = "claude", model = { name = "Opus", effort = "high" }, cwd = vim.fn.getcwd(), status = { state = "done", took = 83 },
+  keys = { p = "play", m = "move", q = "quit" }, on = on, clip = require("hellion.clipboard"),
+  commands = function() return { { name = "compact", desc = "Shorten the conversation", hint = "[what to keep]" }, { name = "clear", desc = "Begin anew" }, { name = "review", desc = "Look over the changes" } } end,
+  facts = { name = "An old conversation", folder = vim.fn.getcwd(), branch = "master", model = "Opus", effort = "high", context = 41, limits = { { "5h", 23, os.time() + 7200 }, { "7d", 55, os.time() + 3e5 } } } })
+w = s.talk
 view = w.view -- (for tests that look in from outside)

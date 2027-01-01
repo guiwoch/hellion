@@ -2,19 +2,14 @@
 -- no window, no state of its own.
 --
 -- describe{ items, open = { [id] = true }, closed = { [turn] = true }, quotes = { [id] = { [n] = true } },
---   picks = { [id] = see ask.lua }, sending = id, label, model, cwd, working = the agent is at it } -> { node, … }, each before what is under it
+--   picks = { [id] = see ask.lua }, sending = id, status, now = see status.lua, label, model, cwd, working = the agent is at it } -> { node, … }, each before what is under it
 local look, turns_of = require("hellion.ui.look"), require("hellion.ui.turns")
 require("hellion.ui.header")
-local ask = require("hellion.ui.ask")
+local ask, status = require("hellion.ui.ask"), require("hellion.ui.status")
 local M = { PEEK = 3 } -- (how many of the newest calls a folded block shows)
 local IN, TEXT, BAND = look.IN, look.TEXT, look.BAND
 
-local function clock(s)
-  s = math.max(0, math.floor(s))
-  if s < 60 then return s .. "s" end
-  if s < 3600 then return ("%dm %02ds"):format(s / 60, s % 60) end
-  return ("%dh %02dm"):format(s / 3600, s % 3600 / 60)
-end
+local clock = status.clock
 local function some(n, what) return ("%d %s%s"):format(n, what, n == 1 and "" or "s") end
 local function thousands(n) return n and ("%dk"):format(math.floor(n / 1000 + 0.5)) or "?" end
 
@@ -186,8 +181,9 @@ function M.describe(s)
   end
   put("header", { kind = "hellion.header", indent = IN, label = s.label, model = s.model, cwd = s.cwd })
   gap("header")
+  local unfinished = status.compacting(s)
   for _, t in ipairs(turns_of(s.items)) do
-    if t.first then one(t.first) end
+    if t.first and t.first ~= unfinished then one(t.first) end
     if not (t.first and s.closed[t.id]) then
       local held -- a text being written below a folded block: only whole does it show whether it is the answer or leads to more calls
       for i, seg in ipairs(t.segs) do
@@ -212,6 +208,7 @@ function M.describe(s)
     end
   end
   for _, it in ipairs(s.items) do if it.kind == "pending" then one(it) end end
+  out[#out + 1] = status.describe(s)
   return out
 end
 

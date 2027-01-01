@@ -12,8 +12,8 @@ local job = vim.fn.jobstart({ vim.v.progpath, "--clean", "-n", "-c", "lua " .. (
   end, 60)]]):format(log, file):gsub("\\?\n", " ") }, {
   pty = true, width = cols, height = lines, env = { TERM = "xterm-256color", COLORTERM = "truecolor" },
   on_exit = function(_, c) code = c end })
-vim.wait(40000, function() return code ~= nil end, 5)
-if not code then vim.fn.jobstop(job) io.stdout:write("no answer in 40 s\n") end
+vim.wait(15000, function() return code ~= nil end, 5)
+if not code then vim.fn.jobstop(job) io.stdout:write("no answer in 15 s\n") end
 local f = io.open(log)
 if f then io.stdout:write(f:read("*a")) f:close() os.remove(log) end
 os.exit(code or 1)

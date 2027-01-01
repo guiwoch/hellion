@@ -2,6 +2,7 @@
 -- what one wants of the agent goes outside (opts.on).
 local engine = require("engine")
 local talk, sync, passing = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing")
+local status = require("hellion.ui.status")
 local acts, ask, look = require("hellion.ui.acts"), require("hellion.ui.ask"), require("hellion.ui.look")
 local W = {}
 W.__index = W
@@ -17,7 +18,7 @@ function W.new(opts)
   w.state = { items = opts.items or {}, open = {}, closed = {}, quotes = {}, picks = {}, label = opts.label, model = opts.model, cwd = opts.cwd, working = opts.working }
   w.doc = engine.new()
   w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), on = function(e) return w:press(e) end })
-  w:draw("at once")
+  w:show({ status = opts.status }, "at once")
   w.doc:to_end(w.view)
   return w
 end
@@ -30,9 +31,26 @@ function W:draw(act)
   self.nodes = after
 end
 
--- the conversation went on. x: fields of the state that are others now
+-- the time in the last row: only that row is described anew
+function W:tick()
+  local since = self.state.status and self.state.status.since
+  if not since or self.state.now == os.time() then return end
+  self.state.now = os.time()
+  local node = status.describe(self.state)
+  self.doc:apply({ node })
+  for i = #self.nodes, 1, -1 do if self.nodes[i].set == "status" then self.nodes[i] = vim.deepcopy(node) break end end
+end
+function W:close() if self.clock then self.clock:stop() self.clock:close() self.clock = nil end end
+
+-- the conversation went on. x: fields of the state that are others now (false: none any more)
 function W:show(x, act)
   for k, v in pairs(x or {}) do self.state[k] = v end
+  self.state.now = os.time()
+  local st = self.state.status
+  if st and st.since and not self.clock then
+    self.clock = vim.uv.new_timer()
+    self.clock:start(200, 200, vim.schedule_wrap(function() if self.clock then self:tick() end end))
+  elseif not (st and st.since) then self:close() end
   self:draw(act)
 end
 

@@ -8,6 +8,7 @@
 --   a work line too long for its row is cut with "…" (today's runs on into the next): transcript.lua has short names
 --   a long line in an answer's block of code goes on inside its band (today's spills out of it): transcript.lua clips them
 --   a changed line that just fills its row has no band beyond the edge (today's adds one cell)
+--   the row of what the agent does is cut when too narrow (today's runs out of the window): not tried here
 --   tools used equally often are listed as they came (today's in no set order)
 local root = vim.fn.getcwd()
 vim.opt.rtp:prepend(root)
@@ -113,7 +114,19 @@ local function compare(name, cols, state)
     acp_label = "claude", model_label = { name = "Opus", effort = "high" }, cwd = "/tmp/x" }
   for id in pairs(state.open or {}) do S.open_tools[id], S.work_open[id] = true, true end
   for id, q in pairs(state.quotes or {}) do for n in pairs(q) do S.open_quotes["quote:" .. id .. ":" .. n] = true end end
+  if state.status then
+    local x = state.status
+    require("hellion.status").attach(S)
+    S.hook = { state = (x.state == "done" or x.state == "error" or x.state == "interrupted") and "idle" or x.state == "answering" and "waiting" or x.state == "compacting" and "working" or x.state,
+      activity = x.state == "compacting" and "compacting" or x.activity or "", since = x.since, last_turn = x.took, error = x.error }
+    S.recording, S.interrupted = x.state == "recording", x.state == "interrupted" and {} or nil
+    if x.state == "answering" then S.ASK.typing = { item = state.items[#state.items], q = 1 } end
+    if x.speed then S.speed_text = function() return x.speed end end
+  end
   render.redraw(S)
+  if state.status then
+    api.nvim_buf_set_extmark(buf, S.ns, api.nvim_buf_line_count(buf) - 1, 0, { virt_text = S.row_chunks(S.spinner[1]), virt_text_pos = "eol", hl_mode = "combine" })
+  end
   local old, rows = grid(win)
   local old_places = places(win)
   vim.cmd("enew")
@@ -169,6 +182,17 @@ CASES[8] = { "asked, nothing picked; an approval", 100, { items = { ITEMS[1], IT
 CASES[9] = { "asked, some picked, being sent", 60, { picks = { s1 = { { set = {}, other = "my\nown words" }, { set = { [2] = true } } } }, sending = "s1", items = { ITEMS[1], question() } } }
 CASES[10] = { "answered, one open", 100, { open = { s1 = true }, items = { ITEMS[1], ITEMS[3], question(true), ITEMS[4], approval(true) } } }
 CASES[11] = { "answered, all open", 70, { open = { s1 = true, s2 = true, ["work:u1"] = true }, items = { ITEMS[1], ITEMS[3], question(true), ITEMS[4], approval(true), ITEMS[5] } } }
+local NOW, RUNS = os.time(), tool("l3", "Bash", { hint = "make", output = false })
+local function state(name, cols, items, x) CASES[#CASES + 1] = { name, cols, { items = items, status = x, now = NOW } } end
+state("working", 90, { ITEMS[1] }, { state = "working", since = NOW, activity = "thinking " .. ("hard "):rep(30), speed = "~40 tok/s · ↓ 1.2k tok" })
+state("working, a tool", 90, { ITEMS[1], RUNS }, { state = "working", since = NOW, activity = "Bash · make" })
+state("compacting", 90, { ITEMS[1], item("compact", "c2", { trigger = "auto", pre = 150000 }) }, { state = "compacting", since = NOW })
+state("waiting", 90, { ITEMS[1], question() }, { state = "waiting", since = NOW, activity = "asks you" })
+state("answering", 90, { ITEMS[1], question() }, { state = "answering", header = "Colour" })
+state("done", 90, { ITEMS[1], ITEMS[4], ITEMS[16], ITEMS[20] }, { state = "done", took = 3725, speed = "↓ 1.2k tok" })
+state("interrupted", 90, { ITEMS[1], ITEMS[4] }, { state = "interrupted", took = 65 })
+state("error", 90, { ITEMS[1] }, { state = "error", error = "the agent ended: " .. ("no such thing, "):rep(20), took = 5 })
+state("recording", 90, { ITEMS[1] }, { state = "recording" })
 local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
 if path then -- a real one: folded and open
   ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)
