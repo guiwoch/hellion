@@ -65,6 +65,30 @@ B.kinds.line = function(data, text, width, indent)
   return { row }, { spans }, over and { over }
 end
 
+-- Plain text in several colours, wrapped. data: parts { { text, highlight } }, or text with hl; hang: cells the rows
+-- after the first begin further in; margin: cells left free at the right
+B.kinds.text = function(data, text, width, indent)
+  local s, all = "", {}
+  for _, p in ipairs(data.parts or { { text, data.hl or "EngineText" } }) do
+    if p[1] ~= "" then vim.list_extend(all, { #s, #s + #p[1], p[2] }) s = s .. p[1] end
+  end
+  s = s:gsub("\n", " ")
+  local hang, room, rows, spans = data.hang or 0, width - indent - (data.margin or 0), {}, {}
+  local p = W.wrap(s, math.max(1, room))
+  if hang > 0 and #p > 2 then -- (the others are narrower)
+    local from = p[3] - 1
+    local q = W.wrap(s:sub(from + 1), math.max(1, room - hang))
+    for i = 1, #q do q[i] = q[i] + from end
+    p = vim.list_extend({ p[1], p[2] }, q)
+  end
+  for i = 1, #p, 2 do
+    local lead = i > 1 and (" "):rep(hang) or ""
+    rows[#rows + 1] = lead .. s:sub(p[i], p[i + 1])
+    spans[#rows] = R.cut(all, p[i] - 1, p[i + 1], #lead, {})
+  end
+  return rows, spans
+end
+
 -- markdown with something at the left of every row: band = { text, highlight }
 B.kinds.quote = function(data, text, width, indent)
   local md, band = B.kinds.markdown, data.band or { "" }

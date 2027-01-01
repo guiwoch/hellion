@@ -104,11 +104,14 @@ local function gather(self, n, t, till)
     for i, k in ipairs(n.kids) do
       if not k.hidden then
         if hr() > till then late = i break end
-        gather(self, k, t, till)
-        L.sum = L.sum + self.lay[k].sum
+        if self.acts[k] and self.acts[k] ~= t.act then self.todo[#self.todo + 1] = k -- (it comes in a way of its own)
+        else
+          gather(self, k, t, till)
+          L.sum = L.sum + self.lay[k].sum
+        end
       end
     end
-    if late then for i = #n.kids, late, -1 do self.todo[#self.todo + 1], self.acts[n.kids[i]] = n.kids[i], t.act end end
+    if late then for i = #n.kids, late, -1 do self.todo[#self.todo + 1], self.acts[n.kids[i]] = n.kids[i], self.acts[n.kids[i]] or t.act end end
   end
 end
 
