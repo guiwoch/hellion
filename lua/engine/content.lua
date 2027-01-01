@@ -93,6 +93,7 @@ local function set(self, c)
   end
   local redo = false
   for k, x in pairs(c) do
+    if x == vim.NIL then x = nil end -- (takes a field away)
     if not OWN[k] and k ~= "open" and k ~= "hidden" and not vim.deep_equal(n.data[k], x) then
       n.data[k] = x
       redo = true

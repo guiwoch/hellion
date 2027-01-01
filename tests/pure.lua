@@ -34,8 +34,15 @@ T.done({
       T.eq((table.concat(got):gsub(" ", "")), (s:gsub(" ", "")))
     end
   end },
-  { "a tab is as wide as it is drawn", function()
-    T.eq({ wrap.width("a\tb"), wrap.width("\t"), wrap.width("ab") }, { 9, 8, 2 })
+  { "a field set to vim.NIL is gone", function()
+    local c = content.new()
+    c:apply({ { set = "a", kind = "line", text = "x", gap = 1, right = "r" } })
+    local f = flow.new(c, 40)
+    T.eq(#c:apply({ { set = "a", gap = vim.NIL, right = vim.NIL } }), 0)
+    T.eq({ c.nodes.a.data.gap == nil, c.nodes.a.data.right == nil, (whole(c, f)) }, { true, true, { "x" } })
+  end },
+  { "tabs and control characters are as wide as they are drawn", function()
+    T.eq({ wrap.width("a\tb"), wrap.width("\t"), wrap.width("ab"), wrap.width("a\r\27"), wrap.width("\0é") }, { 9, 8, 2, 5, 3 })
   end },
   { "markdown: the parts", function()
     T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend\n> q\n\n| a | b |\n|--|--|\n| 1 | *2* |\n"),
@@ -48,6 +55,18 @@ T.done({
         T.eq(rows(mark .. lang .. "\nx = 1\ny = 2"), { "", "x = 1", "y = 2", "" })
       end
     end
+  end },
+  { "markdown: a long line of code goes on in the next row, whole or letter by letter", function()
+    local long = "local x = " .. ("abcd "):rep(30) .. "-- 日本語 " .. ("y"):rep(90)
+    local text = "```lua\n" .. long .. "\nreturn x\n```\nend"
+    local whole, L = rows(text)
+    local got = {}
+    for i = 2, #whole - 4 do got[#got + 1] = i > 2 and whole[i]:gsub("^  ", "") or whole[i] assert(wrap.width(whole[i]) <= 60) end
+    T.eq(table.concat(got), long)
+    T.eq(whole[#whole - 3], "return x")
+    local G = md.new(60, "", {})
+    for i = 1, #text do md.feed(G, text:sub(i, i)) end
+    T.eq({ G.text, G.spans }, { L.text, L.spans })
   end },
   { "markdown: marks go, colours stay", function()
     local t, L = rows("a **b** `c` *d* [e](u) 2*3 x_y \\*z")

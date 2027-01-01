@@ -53,14 +53,29 @@ local function banded(L, s, hl, label)
   push(L, s, spans, over)
 end
 
+-- a line of code, in as many rows as it needs
+local function code(L, s, hl)
+  local p = W.code(s, L.room)
+  for i = 1, #p, 2 do
+    local a, b, lead = p[i], p[i + 1], i > 1 and "  " or ""
+    local part
+    if hl and #p > 2 then
+      part = {}
+      for k = 1, #hl, 3 do
+        local x, y = math.max(hl[k], a), math.min(hl[k + 1], b)
+        if y > x then vim.list_extend(part, { x - a + #lead, y - a + #lead, hl[k + 2] }) end
+      end
+    end
+    banded(L, lead .. sub(s, a + 1, b), part or hl)
+  end
+end
+
 local function recolour_fence(L)
   local f = L.fence
   local c = colours(f.body, f.lang)
   local n = L.n
-  for i, s in ipairs(f.body) do
-    L.n = f.first + i - 1
-    banded(L, s, c[i])
-  end
+  L.n = f.first
+  for i, s in ipairs(f.body) do code(L, s, c[i]) end
   L.n = n
   L.recolour = math.min(L.recolour or math.huge, f.first + 1)
 end
@@ -156,7 +171,7 @@ local function line(L, s)
       L.fence, L.gap = nil, true
     else
       f.body[#f.body + 1] = s
-      banded(L, s)
+      code(L, s)
     end
     return
   end
@@ -242,7 +257,7 @@ function M.feed(L, s)
     -- (a last line without its end: the closing mark isn't code, nor what may become one)
     local closes = find(t, "^%s*" .. f.mark) or L.live and find(t, "^%s*[`~]+$")
     if t ~= "" and not closes then
-      banded(L, t)
+      code(L, t)
       if not L.live and f.lang ~= "" then f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil end
     end
     banded(L, "")

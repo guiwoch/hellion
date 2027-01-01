@@ -8,7 +8,7 @@ local B = { kinds = {}, styles = {} } -- (styles: name -> how markdown looks, se
 B.kinds.markdown = require("engine.markdown")
 
 -- for whoever writes a kind
-B.wrap, B.width, B.inline, B.colours = W.wrap, W.width, require("engine.inline").read, require("engine.code")
+B.wrap, B.wrap_code, B.width, B.inline, B.colours = W.wrap, W.code, W.width, require("engine.inline").read, require("engine.code")
 
 function B.add(name, kind) B.kinds[name] = kind end
 
