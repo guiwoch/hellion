@@ -8,21 +8,23 @@ local W = {}
 W.__index = W
 
 local KEYS = { ["<CR>"] = "enter", za = "toggle", h = "out", l = "back", zm = "work", zr = "work_open", zM = "turns", zR = "open", zX = "reset",
-  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy", ["<Esc>"] = "close", ["-"] = "list" }
+  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy", ["<Esc>"] = "close" }
 
 local SAYS = { enter = "Open or close this; choose", toggle = "Open or close this", out = "Out, to what this is in", back = "Back in", work = "Close all work", work_open = "Open all work", turns = "Close all turns",
   open = "Open everything", reset = "As it was at first", ["next message"] = "Next message of yours", ["last message"] = "Message of yours before", ["next call"] = "Next call", ["last call"] = "Call before",
-  copy = "Copy what is under the cursor", close = "Close the list", list = "From a task: the list of them", write = "Write to the agent" }
+  copy = "Copy what is under the cursor", close = "Close the list", write = "Write to the agent" }
 
 -- opts: win, items, label, model, cwd, working, and more of what conversation.lua describes;
 -- on(what, …): "answer" (item, picks), "write" (item, question), "open" (item: what an agent or a shell did), or a key's own action; keys: more keys; says: { action = what it does }
 function W.new(opts)
   look.highlights()
-  local w = setmetatable({ on = opts.on or function() end, nodes = {} }, W)
+  local w = setmetatable({ on = opts.on or function() end, speed = opts.speed, nodes = {} }, W)
   w.state = { items = opts.items or {}, open = {}, closed = {}, quotes = {}, picks = {}, label = opts.label, model = opts.model, cwd = opts.cwd, working = opts.working }
   w.doc = engine.new()
-  w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), says = vim.tbl_extend("force", SAYS, opts.says or {}), on = function(e) return w:press(e) end })
-  vim.api.nvim_create_autocmd("CursorMoved", { buffer = w.view.buf, callback = function() w:over() end })
+  w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, max_width = opts.max_width, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), vkeys = opts.vkeys, says = vim.tbl_extend("force", SAYS, opts.says or {}), on = function(e) return w:press(e) end })
+  w.group = vim.api.nvim_create_augroup("hellion.window" .. w.view.buf, {})
+  vim.api.nvim_create_autocmd("CursorMoved", { group = w.group, buffer = w.view.buf, callback = function() w:over() end })
+  vim.api.nvim_create_autocmd("BufWipeout", { group = w.group, buffer = w.view.buf, callback = function() w:close() end })
   w:show({ status = opts.status }, "at once")
   w.doc:to_end(w.view)
   return w
@@ -33,7 +35,7 @@ function W:fresh(x)
   self:panel(nil)
   self.state.view, self.left = nil, nil
   for _, k in ipairs({ "open", "closed", "quotes", "picks" }) do self.state[k] = {} end
-  self.state.sending, self.state.status, self.state.model = nil, nil, nil
+  self.state.sending, self.state.status, self.state.status_fade, self.state.model = nil, nil, nil, nil
   self:show(vim.tbl_extend("force", { items = {}, working = false }, x or {}), "at once")
 end
 
@@ -67,22 +69,33 @@ function W:tick()
   local since = self.state.status and self.state.status.since
   if not since or self.state.now == os.time() then return end
   self.state.now = os.time()
+  if self.speed then self.state.status.speed = self.speed() end
   if self.state.view then return self:draw() end
   local node = status.describe(self.state)
   self.doc:apply({ node })
   for i = #self.nodes, 1, -1 do if self.nodes[i].set == "status" then self.nodes[i] = vim.deepcopy(node) break end end
 end
-function W:close() if self.clock then self.clock:stop() self.clock:close() self.clock = nil end end
+function W:stop_clock() if self.clock then self.clock:stop() self.clock:close() self.clock = nil end end
+function W:close()
+  self:stop_clock()
+  if self.group then pcall(vim.api.nvim_del_augroup_by_id, self.group) self.group = nil end
+end
 
 -- the conversation went on. x: fields of the state that are others now (false: none any more)
 function W:show(x, act)
+  if x and x.status ~= nil then
+    local prev = self.state.status and self.state.status.state
+    local nxt = x.status and x.status.state
+    if prev and nxt and prev ~= nxt then self.state.status_fade = { at = vim.uv.hrtime() / 1e6, done = nxt == "done" }
+    elseif not nxt then self.state.status_fade = nil end
+  end
   for k, v in pairs(x or {}) do self.state[k] = v end
   self.state.now = os.time()
   local st = self.state.status
   if st and st.since and not self.clock then
     self.clock = vim.uv.new_timer()
     self.clock:start(200, 200, vim.schedule_wrap(function() if self.clock then self:tick() end end))
-  elseif not (st and st.since) then self:close() end
+  elseif not (st and st.since) then self:stop_clock() end
   self:draw(act)
 end
 
@@ -156,7 +169,7 @@ function DO.choose(self, e)
 end
 function DO.enter(self, e)
   local it = acts.find(self.state, e.node)
-  if it and (it.agent or it.shell) then return self.on("open", it) end
+  if self.on("enter", it, e) == true then return end
   DO.toggle(self, e)
 end
 function DO.out(self) return self.doc:out(self.view) end

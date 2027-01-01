@@ -60,6 +60,9 @@ end
 
 -- fn(values) runs after every successful reload.
 function M.on_change(fn) listeners[#listeners + 1] = fn end
+function M.off_change(fn)
+  for i = #listeners, 1, -1 do if listeners[i] == fn then table.remove(listeners, i) end end
+end
 
 local watcher, timer
 -- Watches the config's folder (editors save by replacing the file, which a

@@ -1,6 +1,10 @@
 -- What runs beside a session's conversation, for app.lua: the list of it at the right, and one of it in the conversation's place.
-local side = require("hellion.ui.side")
-local B = {}
+local side, tasks_ui = require("hellion.ui.side"), require("hellion.ui.tasks")
+local B = {
+  name = "beside",
+  keys = { ["<leader>at"] = "tasks", ["-"] = "list" },
+  says = { tasks = "What runs beside the conversation", list = "From a task: the list of them" },
+}
 B.__index = B
 local MOST = 3000 -- lines of a shell's output
 
@@ -36,10 +40,14 @@ function B:leave() self.id = nil self:show() end
 
 -- something is otherwise than it was
 function B:show()
-  local tasks, running = self.app.reading:tasks(), self.id ~= nil
-  for _, t in ipairs(tasks) do running = running or not t.done end
-  self.side:show({ state = (self.app.things:get("session") or {}).state, tasks = tasks, shown = self.id, now = os.time() })
-  if (self.side:is_open() or self.id) and running then self:tick() end
+  local tasks, now, active = self.app.reading:tasks(), os.time(), false
+  local side_open = self.side:is_open()
+  for _, t in ipairs(tasks) do
+    if not t.done then active = true
+    elseif side_open and t.ended and now - t.ended < tasks_ui.LINGER then active = true end
+  end
+  self.side:show({ state = (self.app.things:get("session") or {}).state, tasks = tasks, shown = self.id, now = now })
+  if (side_open or (self.id and active)) and active then self:tick() end
 end
 -- once a second while there is something to see of it
 function B:tick()
@@ -47,8 +55,9 @@ function B:tick()
   self.waits = true
   vim.defer_fn(function()
     self.waits = false
-    if self.closed then return end
-    if self.id then self.app:draw() else self:show() end
+    if self.closed or not vim.api.nvim_win_is_valid(self.app.screen.win) then return end
+    local viewed = self.id and self:find(self.id)
+    if viewed and not viewed.done then self.app:draw() else self:show() end
   end, 1000)
 end
 
@@ -57,16 +66,39 @@ function B:stop(t, done)
 end
 function B:on(what, id)
   if what == "look" then
+    if not vim.api.nvim_win_is_valid(self.app.screen.win) then return end
     vim.api.nvim_set_current_win(self.app.screen.win)
     return self:look(id)
   end
+  if what == "stop" then
+    local t = self:find(id)
+    if not t then vim.notify("Nothing is known of this task", vim.log.levels.WARN)
+    elseif t.done then vim.notify("This task has ended already")
+    else self:stop(t) end
+    return
+  end
   local n = 0
   for _, t in ipairs(self.app.reading:tasks()) do
-    if what == "stop" and t.id == id then return t.done and vim.notify("This task has ended already") or not t.done and self:stop(t) end
     if what == "stop all" and t.kind == "agent" and not t.done then n = n + 1 self:stop(t) end
   end
   if n == 0 then vim.notify("No agent is running") end
 end
 function B:close() self.closed = true self.side:close() end
+function B:draw() self:show() end
+function B:before_send() self:look(nil) end
+function B:before_panel() self:look(nil) end
+function B:switch() self:leave() end
+function B:take_view(app, items)
+  local was, view = self.id, self:view()
+  if was and not view then app.screen:look(nil, items) end -- (it is gone)
+  return view
+end
+function B:enter(_, it)
+  if it and (it.agent or it.shell) then self:look(it.agent or it.shell) return true end
+end
+B.actions = {
+  tasks = function(self) self:toggle() end,
+  list = function(self) if not self.id then return false end self:list() end,
+}
 
 return B

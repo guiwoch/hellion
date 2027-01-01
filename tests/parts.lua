@@ -78,6 +78,112 @@ eq(labels({ how = "cut", files = { { path = "a", ["do"] = "restore" } } }, said,
 eq(labels({ how = "anew", files = { { path = "a", ["do"] = "skip" } } }, said, "u"), { "Restore conversation", "Never mind" }, "a file that is lost is nothing to restore")
 eq(labels({ how = "none", files = {} }, said, "u"), { "Edit message", "Never mind" }, "an agent that can't")
 eq(select(2, choices({ how = "cut", files = {} }, said, "u")), { { "drops conversation from 10:00 (2 turns, 1 tool call)", warn = true }, { "code: no code changed since" } }, "what goes")
+-- speed, throbbers, and defensive guards
+local speed = require("hellion.speed")
+local sp = speed.new()
+sp:wrote(400, 1000)
+eq(sp:text(1000, true), "~100 tok/s · ↓ ~100 tok", "live speed")
+sp:wrote(200, 1200)
+eq(sp:text(1200, false), "↓ ~150 tok", "final total flushes without stale tok/s")
+eq(sp:text(3000, true), "↓ ~150 tok", "stale rate clears after idle window")
+local status = require("hellion.ui.status")
+local st_th = status.describe({ items = { { id = "th1", kind = "thought", live = true, text = "hmm" } }, status = { state = "working", since = 10 }, now = 15 })
+eq(st_th.parts[2].beat, { "hellion.thought" }, "status row breathes while thinking")
+local st_start = status.describe({ items = {}, status = { state = "starting" } })
+eq({ st_start.parts[2].beat, st_start.parts[4][1] }, { { "hellion.spinner" }, "starting" }, "starting shows spinner and starting, not working")
+local st_unk = status.describe({ items = {}, status = { state = "stopped" } })
+assert(st_unk and st_unk.parts[3][1] == "stopped", "unknown ended state does not crash")
+local talk = require("hellion.ui.conversation")
+local nodes = talk.describe({ working = true, open = { ["work:u1"] = true }, items = {
+  { id = "u1", kind = "user", text = "hi", ts = "01:00" },
+  { id = "t1", kind = "tool", name = "Bash", hint = "ls" },
+  { id = "th1", kind = "thought", text = "hmm", live = true },
+} })
+local by_id = {}
+for _, n in ipairs(nodes) do by_id[n.set] = n end
+eq(by_id.th1.parts[1].beat, { "hellion.thought" }, "thought head has throbber")
+eq(by_id.t1.parts[1].beat, { "hellion.tool" }, "tool row has throbber")
+local wh_beat
+for _, p in ipairs(by_id["work:u1"].parts) do if p.beat then wh_beat = p.beat end end
+eq(wh_beat, { "hellion.tool" }, "open work header has tool throbber")
+local T_things = require("hellion.daemon.things").new()
+T_things:joined({ n = 1, things = { { thing = "session", id = "session", set = { context = { used = 10, size = 0 } } } } })
+eq(reading.new(T_things):facts().context, nil, "context.size == 0 does not divide by zero")
+print("ok   speed, throbbers, and defensive guards")
 eq(select(2, choices({ how = "cut", files = {} }, said, "v"))[1], { "drops conversation (this turn)" }, "the last one")
 eq({ require("hellion.rewind").done({ restored = 1, removed = 2, ["not"] = { "x (gone)" } }) }, { "1 file restored, 2 files deleted, not restored: x (gone)", true }, "said after")
+-- vim.NIL defensive handling in rewind
+local rw = require("hellion.rewind")
+local nil_opts, nil_notes = rw.choices({ how = "cut", files = vim.NIL, unseen = vim.NIL }, { { id = "u1", kind = "user", ts = "10:00" } }, "u1")
+assert(#nil_opts >= 2, "rewind handles vim.NIL files")
+assert(not vim.iter(nil_notes):any(function(n) return n[1]:find("before this session") end), "vim.NIL unseen is not truthy")
+local nil_msg, nil_lost = rw.done({ restored = vim.NIL, removed = vim.NIL, ["not"] = vim.NIL })
+assert(nil_msg == nil and not nil_lost, "rewind.done handles vim.NIL")
+
+-- reading.iso DST-independent UTC math + offset support
+eq(reading.iso("1970-01-01T00:00:00Z"), 0, "epoch")
+eq(reading.iso("2026-07-01T12:00:00Z"), 1782907200, "summer utc")
+eq(reading.iso("2026-07-01T14:00:00+02:00"), 1782907200, "plus offset")
+eq(reading.iso("2026-07-01T07:00:00-05:00"), 1782907200, "minus offset")
+
+-- draft.parts merges overlapping paste ranges
+local draft = require("hellion.ui.draft")
+local merged_parts = draft.parts({ "hello world!" }, { { 0, 0, 0, 6 }, { 0, 3, 0, 11 } })
+eq(#merged_parts, 2, "merged paste count")
+eq(merged_parts[1], { "hello world", true }, "merged paste text")
+eq(merged_parts[2], { "!", false }, "tail text")
+
+-- bar handles empty facts and negative context cleanly
+local bar = require("hellion.ui.bar")
+local empty_bar = bar.line({}, 80, "1/1", 0, vim.fn.strdisplaywidth)
+assert(not empty_bar:find(" · ", 1, true), "empty bar has no stray dot separator")
+local neg_bar = bar.line({ context = -10 }, 80, "1/1", 0, vim.fn.strdisplaywidth)
+assert(neg_bar:find("────────", 1, true) and not neg_bar:find("─────────", 1, true), "negative context clamps to 8 dashes")
+
+-- ask does not duplicate comma-containing single-select option as "other"
+local ask_nodes = {}
+ask.describe({ id = "q_comma", output = { body = "", lang = "" }, ask = { questions = {
+  { header = "H", question = "Ok?", multi = false, options = { { label = "Yes, always", description = "" } }, answer = "Yes, always" }
+} } }, function(id, n) ask_nodes[id] = n end, { open = { q_comma = true } })
+assert(ask_nodes["q_comma/1/own"] == nil, "comma option label must not render duplicate own row")
+
+-- header narrow truncation with multi-part and CJK stays within room
+require("hellion.ui.header")
+local hrows = require("engine").blocks.kinds["hellion.header"]({ label = "claude", model = { name = "Opus", effort = "very-long-effort-name" }, cwd = "/tmp/日本語テストディレクトリ" }, "", 20)
+for _, r in ipairs(hrows) do assert(vim.fn.strdisplaywidth(r) <= 20, "header row overflowed narrow width: " .. r) end
+
+-- settings toggles, reveal modes, live thoughts, thought_bottom, status_fade bloom, and image marks
+local motion_ui = require("hellion.ui.motion")
+local with_prefs = vim.tbl_extend("force", facts, { prefs = { thought_live = false, thought_bottom = true, preset = "snappy", reveal = "word" } })
+local pref_labels = vim.tbl_map(function(x) return x.label end, picks.settings(with_prefs).items)
+assert(vim.tbl_contains(pref_labels, "Live thoughts") and vim.tbl_contains(pref_labels, "Thought bar") and vim.tbl_contains(pref_labels, "Animations") and vim.tbl_contains(pref_labels, "Stream reveal"), "settings includes UI toggles")
+eq(motion_ui.cycle_reveal(), "char", "reveal cycles word -> char")
+eq(motion_ui.cycle_reveal(), "instant", "reveal cycles char -> instant")
+eq(require("engine").motion.paces["hellion.words"]("hello world", 0, { live = true, still = 0 }), 11, "instant reveal returns all")
+eq(motion_ui.cycle_reveal(), "word", "reveal wraps back to word")
+local st_top = status.describe({ thought_bottom = false, items = { { id = "th1", kind = "thought", live = true, text = "hmm" } }, status = { state = "working", since = 10, activity = "thinking" }, now = 15 })
+eq(st_top.parts[2].beat, { "hellion.spinner" }, "thought_bottom = false keeps spinner in status row")
+local st_bloom = status.describe({ status_fade = { at = 1000, done = true }, items = {}, status = { state = "done", took = 3 } })
+eq(st_bloom.parts[2].beat, { "hellion.status_fade", { at = 1000, done = true } }, "status transition attaches fade beat")
+local b_hl, _, b_more = require("engine").motion.beats["hellion.status_fade"].at(1050, "✓ ", { at = 1000, done = true }, 1050)
+assert(b_hl and b_more == true, "status_fade active during 180ms")
+local _, _, b_done = require("engine").motion.beats["hellion.status_fade"].at(1300, "✓ ", { at = 1000, done = true }, 1300)
+eq(b_done, false, "status_fade stops after 180ms")
+local live_nodes = talk.describe({ working = true, thought_live = true, items = { { id = "u1", kind = "user", text = "hi", ts = "01:00" }, { id = "th1", kind = "thought", text = "hmm", live = true } } })
+local live_by_id = {}
+for _, n in ipairs(live_nodes) do live_by_id[n.set] = n end
+eq(live_by_id.th1.open, true, "thought_live = true expands live thought")
+local msg_rows, _, _, _, _, msg_marks = require("engine").blocks.kinds["hellion.message"]({ bar = "HellionUserBar", base = "HellionUser" }, "see [Image #1]", 60, 2)
+local found_img = false
+for _, m in pairs(msg_marks or {}) do if m.imgs and m.imgs[1][3] == 1 then found_img = true end end
+assert(found_img, "message marks track [Image #1] for <CR> peek")
+
+-- reply pure helpers
+local reply = require("hellion.reply")
+eq(reply.quote_lines("a\n\nb"), { "> a", ">", "> b" }, "quote_lines")
+eq(reply.extract({ "hello world" }, 6, 11, false), "world", "extract charwise")
+eq(reply.extract({ "  ", "first", "second", "" }, 0, 0, true), "first\nsecond", "extract linewise trims blank ends")
+local exp, did = reply.expand({ "↪1", "my reply", "", "↪2", "second" }, { [1] = { quote = "quoted one" }, [2] = { quote = "line a\nline b" } })
+eq({ did, exp }, { true, { "> quoted one", "", "my reply", "", "> line a", "> line b", "", "second" } }, "expand replaces ↪N with blockquotes")
+
 print("ok   going back: what is offered, what it says")

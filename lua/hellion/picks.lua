@@ -75,6 +75,12 @@ function P.settings(s)
   for _, o in ipairs(s.options or {}) do option(o) end
   if s.limits then add("Usage", "plan limits", "open", "usage") end
   for _, a in ipairs(s.accounts or {}) do if a.current then add("Account", a.label, "open", "account") end end
+  if s.prefs then
+    add("Live thoughts", s.prefs.thought_live and "expanded" or "collapsed", "pref", "thought_live")
+    add("Thought bar", s.prefs.thought_bottom and "bottom (fade)" or "top", "pref", "thought_bottom")
+    add("Animations", s.prefs.preset, "pref", "preset")
+    add("Stream reveal", s.prefs.reveal, "pref", "reveal")
+  end
   add("Sessions", "switch to another", "sessions")
   return { title = "Settings", items = items, sel = 1 }
 end
@@ -155,6 +161,81 @@ function P.command(s, text)
       if same(tostring(c.value):lower()) or same(named(c):lower()) then return { "set", o.id, c.value } end
     end
   end
+end
+
+-- feature runtime (see app.lua) ----------------------------------------------------------
+
+local provider, motion = require("hellion.provider"), require("hellion.ui.motion")
+local I = {}
+I.__index = I
+
+P.name = "picks"
+P.keys = { ["<leader>am"] = "model", ["<leader>aM"] = "mode", ["<leader>ad"] = "settings" }
+P.says = { model = "Model", mode = "Permission mode", settings = "Settings" }
+
+function P.new() return setmetatable({}, I) end
+function I:switch() self.shown = nil end
+function I:slash_commands(app) return P.commands(app:known()) end
+
+function I:command(app, text)
+  local act, why = P.command(app:known(), text)
+  if why then vim.notify(why, vim.log.levels.WARN) return "stop" end
+  if act then vim.schedule(function() self:run(app, act) end) return "done" end
+end
+
+function I:open(app, name, what, sel)
+  local p, no = P[name](app:known(), what, os.time())
+  if not p then return vim.notify(no) end
+  if sel then p.sel = math.max(1, math.min(sel, #p.items)) end
+  app:each("before_panel")
+  p.pick = function(i) self:run(app, p.items[i].act, name, i) end
+  p.step = p.side and function(by) local act = P.beside(app.things:get("session") or {}, by) if act then self:run(app, act) end end
+  p.closed = function() if self.shown and self.shown.panel == p then self.shown = nil end end
+  self.shown = { panel = p, name = name, what = what }
+  app.screen:panel(p)
+end
+
+function I:draw(app)
+  local shown = self.shown
+  if not shown then return end
+  local was, p = shown.panel, P[shown.name](app:known(), shown.what, os.time())
+  if not p then app.screen:panel(nil) return end
+  if vim.deep_equal(p.extra, was.extra) and vim.deep_equal(p.items, was.items) then return end
+  app.screen:repanel({ items = p.items, extra = p.extra, side = p.side, sel = math.max(1, math.min(was.sel or 1, #p.items)) })
+end
+
+function I:run(app, act, from_panel, from_sel)
+  local what, x, y = unpack(act)
+  if what == "set" then app:ask("session.set", { option = x, value = y })
+  elseif what == "open" then self:open(app, x, y)
+  elseif what == "sessions" then app:sessions()
+  elseif what == "account" then self:account(app, x or nil)
+  elseif what == "pref" then
+    if x == "thought_live" then app.prefs.thought_live = not app.prefs.thought_live
+    elseif x == "thought_bottom" then app.prefs.thought_bottom = not app.prefs.thought_bottom
+    elseif x == "preset" then motion.cycle_preset()
+    elseif x == "reveal" then motion.cycle_reveal() end
+    app:draw("at once")
+    if from_panel == "settings" then self:open(app, "settings", nil, from_sel) end
+  elseif what == "new" then
+    local s = app.things:get("session") or {}
+    app:switch({ provider = s.provider, folder = s.folder, agent_env = provider.env(s.provider, provider.folder(s.provider, s.env)) })
+  end
+end
+
+function I:account(app, folder)
+  local s, id = app.things:get("session") or {}, app.id
+  if (provider.folder(s.provider, s.env) or "") == (folder or "") then return vim.notify("This account is already in use") end
+  if s.state == "working" or s.state == "waiting" then return vim.notify("The account changes only between turns", vim.log.levels.WARN) end
+  app:ask("session.close", {}, function(_, no)
+    if no then return vim.notify(no, vim.log.levels.WARN) end
+    app.link:ask("session.open", { session = id, env = provider.env(s.provider, folder) })
+  end)
+end
+
+I.actions = {}
+for _, name in ipairs({ "model", "mode", "settings" }) do
+  I.actions[name] = function(self, app) self:open(app, name) end
 end
 
 return P

@@ -17,8 +17,10 @@ local function providers(root, home)
   if f then f:close() end
   if was ~= text then
     vim.fn.mkdir(home, "p", tonumber("700", 8))
-    f = assert(io.open(file, "w"))
+    local tmp = file .. ".tmp." .. vim.fn.getpid()
+    f = assert(io.open(tmp, "w"))
     f:write(text) f:close()
+    assert(os.rename(tmp, file))
   end
   return file
 end
@@ -37,17 +39,23 @@ end
 
 function M.start(root)
   M.load()
+  require("hellion.config").setup()
   require("hellion.markdown").highlights()
   require("hellion.ui.motion").setup("snappy")
+  require("hellion.integrations").load()
   if vim.env.HELLION_GALLERY then M.gallery = require("hellion.gallery").start() return end
   local open = asked()
   open.root = root
   local own = vim.fs.joinpath(vim.fs.dirname(root), "hellion-daemon/target/release/helliond")
   open.daemon = { vim.env.HELLION_DAEMON or vim.uv.fs_stat(own) and own or "helliond" }
   open.env = { HELLION_PROVIDERS = vim.env.HELLION_PROVIDERS or providers(root, require("hellion.daemon.link").home()) }
+  vim.api.nvim_create_autocmd("VimLeavePre", { callback = function()
+    if M.app then pcall(function() M.app:save() end) end
+    if M.launcher then pcall(function() M.launcher:close() end) end
+  end })
   local function go() M.app = require("hellion.app").open(open) end
   if open.session or open.provider then return go() end
-  vim.o.titlestring = "hellion sessions"
+  require("hellion.title").set(nil)
   M.launcher = require("hellion.launcher").open({ root = root, folder = open.folder, daemon = open.daemon, env = open.env, on_open = function(x)
     M.launcher = nil
     open = vim.tbl_extend("force", open, x)

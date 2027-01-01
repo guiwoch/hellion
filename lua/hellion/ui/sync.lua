@@ -43,7 +43,7 @@ return function(before, after)
       local c
       for k, v in pairs(x) do
         if k ~= "under" and k ~= "set" and not vim.deep_equal(v, o[k]) then
-          if k == "text" and type(o.text) == "string" and #v > #o.text and vim.startswith(v, o.text) then
+          if k == "text" and type(v) == "string" and type(o.text) == "string" and #v > #o.text and vim.startswith(v, o.text) then
             out[#out + 1] = { append = x.set, text = v:sub(#o.text + 1) }
           else c = c or { set = x.set } c[k] = v end
         end

@@ -7,7 +7,7 @@ return function(dir)
   if timer then timer:stop() timer:close() timer = nil end
   local each, key = math.ceil(left / STEPS), vim.keycode(dir > 0 and "<C-d>" or "<C-u>")
   local function go()
-    if vim.api.nvim_get_current_win() ~= win then left = 0 end
+    if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_get_current_win() ~= win then left = 0 end
     if left > 0 then
       vim.cmd("normal! " .. math.min(each, left) .. key)
       vim.wo[win].scroll = 0 -- (a count would be kept for the next time)

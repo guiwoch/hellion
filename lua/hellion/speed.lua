@@ -14,13 +14,14 @@ function M:counted(n) -- all of this turn so far
   if n == self.exact then return end
   self.exact, self.chars, self.at = n, 0, -1e9
 end
--- worked out once a second, so that it doesn't flicker
-function M:text(now)
-  if now - self.at < EVERY then return self.said end
+-- worked out once a second while live, so that it doesn't flicker; always fresh when live == false (turn ended)
+function M:text(now, live)
+  if live == nil then live = true end
+  if live and now - self.at < EVERY then return self.said end
   self.at = now
   local s, out = self.samples, {}
   while s[1] and now - s[1][1] > WINDOW do table.remove(s, 1) end
-  if s[1] and now - s[#s][1] < STALE then
+  if live and s[1] and now - s[#s][1] < STALE then
     local n = 0
     for _, x in ipairs(s) do n = n + x[2] end
     out[1] = ("~%d tok/s"):format(math.floor(n / CHARS / math.max(1, (now - s[1][1]) / 1000) + 0.5))

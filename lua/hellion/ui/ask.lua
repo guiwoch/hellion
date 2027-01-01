@@ -40,6 +40,7 @@ end
 -- add(id, node): see conversation.lua. s: picks { [id] = … }, sending = id, open
 function M.describe(it, add, s)
   local qs, waiting, picks = it.ask.questions or {}, not it.output, s.picks and s.picks[it.id] or {}
+  local can_pick = waiting and s.sending ~= it.id
   local said = {}
   for _, q in ipairs(qs) do said[#said + 1] = ((q.header or "") ~= "" and q.header .. ": " or "") .. one_line(q.answer or "…") end
   add(it.id, { kind = "line", call = true, stop = "call", indent = look.IN, margin = look.BAND, guide = look.BODY, open = waiting or s.open[it.id] or false, parts = {
@@ -58,13 +59,13 @@ function M.describe(it, add, s)
       known[o.label] = true
       local on = waiting and p.set[i] or not waiting and (chosen[o.label] or q.answer == o.label)
       row(qi .. "/" .. i, { { mark(q, on), on and "HellionToolDone" or "HellionDim" }, { o.label, on and "HellionBold" or "HellionText" },
-        { (o.description or "") ~= "" and "  " .. o.description or "", "HellionDim" } }, { at = waiting and { q = qi, i = i } or nil })
+        { (o.description or "") ~= "" and "  " .. o.description or "", "HellionDim" } }, { at = can_pick and { q = qi, i = i } or nil })
     end
     if waiting and not it.ask.no_other then
       local own = (p.other or "") ~= "" and one_line(p.other)
       row(qi .. "/other", { { mark(q, own), own and "HellionToolDone" or "HellionDim" }, { own or "other…", own and "HellionBold" or "HellionDim" } },
-        { at = { q = qi, i = #(q.options or {}) + 1 } })
-    elseif q.answer then
+        { at = can_pick and { q = qi, i = #(q.options or {}) + 1 } or nil })
+    elseif q.answer and not (not q.multi and known[q.answer]) then
       local own = {}
       for l in q.answer:gmatch("[^,]+") do if not known[vim.trim(l)] then own[#own + 1] = vim.trim(l) end end
       if #own > 0 then row(qi .. "/own", { { "✎ ", "HellionToolDone" }, { one_line(table.concat(own, ", ")), "HellionBold" } }) end
@@ -72,7 +73,7 @@ function M.describe(it, add, s)
     if not waiting and (q.note or "") ~= "" then row(qi .. "/note", { { "note  ", "HellionDim" }, { q.note, "HellionNote" } }, { hang = 6 }) end
   end
   if waiting and (#qs > 1 or qs[1] and qs[1].multi) then
-    row("send", { { "▶ send", M.ready(it, picks) and "HellionHeading" or "HellionDim" } }, { gap = 1, at = { send = true } })
+    row("send", { { "▶ send", M.ready(it, picks) and "HellionHeading" or "HellionDim" } }, { gap = 1, at = can_pick and { send = true } or nil })
   end
   if waiting and s.sending == it.id then row("sending", { { "sending…", "HellionDim" } }) end
 end

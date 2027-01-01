@@ -186,10 +186,11 @@ function R:items(task)
   local asks, out = {}, {}
   for q in T:each("question") do
     local e = not q.permission and q.entry and T:get(q.entry)
-    if e then asks[e.id] = q self.known[e.id] = nil end
+    if e and e.task == task then asks[e.id] = q self.known[e.id] = nil end
   end
   for id in pairs(T.changed) do self.known[id] = nil end
   T.changed = {}
+  for id in pairs(self.known) do if not T.by[id] then self.known[id] = nil end end
   for _, id in ipairs(T.order) do
     local t = T.by[id]
     if t.thing == "entry" and t.task == task or t.thing == "question" and not task and not (asks[t.entry or ""] == t) then
@@ -198,17 +199,22 @@ function R:items(task)
         if t.thing == "question" then
           x = { kind = "tool", name = t.permission and "Approve" or "AskUserQuestion", hint = t.title or "", ask = ask_of(t), question = id, output = t.state ~= "waiting" and { body = "", lang = "" } or nil }
         else
-          x = item[t.kind](t, T)
-          local q = asks[id]
-          if q then
-            x.name, x.ask, x.question = "AskUserQuestion", ask_of(q), q.id
-            x.output = q.state ~= "waiting" and { body = "", lang = "" } or nil
+          local fn = item[t.kind]
+          if fn then
+            x = fn(t, T)
+            local q = asks[id]
+            if q then
+              x.name, x.ask, x.question = "AskUserQuestion", ask_of(q), q.id
+              x.output = q.state ~= "waiting" and { body = "", lang = "" } or nil
+            end
           end
         end
-        x.id, x.ts = id, at(t.at)
-        if t.runs == nil and t.kind ~= "notice" then self.known[id] = x end -- (what shows a task changes with it)
+        if x then
+          x.id, x.ts = id, at(t.at)
+          if t.runs == nil and t.kind ~= "notice" then self.known[id] = x end -- (what shows a task changes with it)
+        end
       end
-      out[#out + 1] = x
+      if x then out[#out + 1] = x end
     end
   end
   if task and #out == 0 then -- (nothing of its own came: what it was asked)
@@ -225,6 +231,7 @@ function R:tasks()
     if t.kind ~= "turn" then
       local i = calls[t.id] and type(calls[t.id].input) == "table" and calls[t.id].input or {}
       local command = i.command or i.CommandLine
+      if type(command) == "table" then command = table.concat(vim.tbl_map(tostring, command), " ") end
       out[#out + 1] = { id = t.id, kind = t.kind == "agent" and "agent" or "shell", title = one_line(t.title or i.description or command or t.id), state = t.state, done = t.state ~= "running", bad = t.state == "failed" or t.state == "stopped" and t.kind ~= "agent",
         start = t.started and math.floor(t.started / 1000), ended = t.ended and math.floor(t.ended / 1000), tools = t.tools, tokens = t.tokens, now = t.now and one_line(t.now), last = t["end"] or t.state, file = t.file,
         type = i.subagent_type, model = i.model, command = command and tostring(command), prompt = i.prompt }
@@ -291,7 +298,8 @@ function R:model()
   local s = self.things:get("session") or {}
   local name = option(s, "model")
   if not name then return nil end
-  return { name = tostring(name), effort = (option(s, "thought_level") or option(s, "effort")), fast = select(2, option(s, "fast")) and select(2, option(s, "fast")).value == true }
+  local eff = option(s, "thought_level") or option(s, "effort")
+  return { name = tostring(name), effort = eff ~= nil and tostring(eff) or nil, fast = select(2, option(s, "fast")) and select(2, option(s, "fast")).value == true }
 end
 
 -- what it is at, as ui/status.lua wants it. speed: see speed.lua
@@ -313,7 +321,7 @@ function R:status(items, speed)
     end
     return { state = compacting and "compacting" or s.state, since = since, activity = doing, speed = speed }
   end
-  if s.state == "starting" then return { state = "working", activity = "starting" } end
+  if s.state == "starting" then return { state = "starting" } end
   if s.error then return { state = "error", error = s.error, took = took } end
   if s.state == "idle" and s.ended then return { state = s.ended == "failed" and "error" or s.ended, took = took, speed = speed } end
   return false
@@ -321,17 +329,29 @@ end
 
 -- a moment as agents write it, in seconds; nil when it is none
 local function iso(s)
-  local y, mo, d, h, mi, sec = tostring(s):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+  local y, mo, d, h, mi, sec, rest = tostring(s):match("(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)(.*)")
   if not y then return nil end
-  local t = os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = sec })
-  return t + os.time() - os.time(os.date("!*t"))
+  y, mo, d, h, mi, sec = tonumber(y), tonumber(mo), tonumber(d), tonumber(h), tonumber(mi), tonumber(sec)
+  if mo <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local doy = math.floor((153 * (mo + (mo > 2 and -3 or 9)) + 2) / 5) + d - 1
+  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+  local days = era * 146097 + doe - 719468
+  local epoch = days * 86400 + h * 3600 + mi * 60 + sec
+  local sign, oh, om = (rest or ""):match("([+-])(%d%d):?(%d%d)")
+  if sign then
+    local off = tonumber(oh) * 3600 + tonumber(om) * 60
+    epoch = epoch + (sign == "+" and -off or off)
+  end
+  return epoch
 end
 R.iso = iso
 -- the facts round it, as ui/bar.lua wants them
 function R:facts()
   local s, m = self.things:get("session") or {}, self:model() or {}
   local f = { name = s.title, folder = s.folder, model = m.name, effort = m.effort, fast = m.fast, limits = {}, agents = 0, shells = 0 }
-  if s.context then f.context = math.floor(s.context.used / s.context.size * 100 + 0.5) end
+  if s.context and s.context.used and (s.context.size or 0) > 0 then f.context = math.floor(s.context.used / s.context.size * 100 + 0.5) end
   for _, p in ipairs(s.limits or {}) do
     for _, x in ipairs(p.poolId == "plan" and p.meters or {}) do
       local short = ({ five_hour = "5h", seven_day = "7d" })[x.meterId]

@@ -4,14 +4,14 @@ local look, clock = require("hellion.ui.look"), require("hellion.ui.status").clo
 local M = { LINGER = 30 } -- (s: how long one that ended stays in the list)
 
 local function join(...) return table.concat(vim.tbl_filter(function(x) return x and x ~= "" end, { ... }), " · ") end
-local function took(t, now) return t.start and clock((t.done and t.ended or now) - t.start) or nil end
+local function took(t, now) return t.start and clock((t.done and t.ended or now or os.time()) - t.start) or nil end
 local function figures(t, now, unit)
   return join(t.tools and ("%d tool%s"):format(t.tools, t.tools == 1 and "" or "s") or "", (t.tokens or 0) > 0 and ("%dk%s"):format(math.floor(t.tokens / 1000 + 0.5), unit) or "", took(t, now))
 end
 
 -- the list. s: { state = the session's, tasks, shown = id of the one in the window (nil: the conversation), all, help, now }
 function M.describe(s)
-  local out = {}
+  local out, now = {}, s.now or os.time()
   local function put(id, parts, x) out[#out + 1] = vim.tbl_extend("force", { set = id, kind = "line", margin = 2, parts = parts }, x or {}) end
   local function entry(id, icon, hl, title, facts)
     local on = s.shown == id or not s.shown and id == "session"
@@ -23,10 +23,10 @@ function M.describe(s)
   for _, g in ipairs({ { "agent", "Agents" }, { "shell", "Shells" } }) do
     local first = true
     for _, t in ipairs(s.tasks) do
-      if t.kind == g[1] and (s.all or not t.done or t.ended and s.now - t.ended < M.LINGER) then
+      if t.kind == g[1] and (s.all or not t.done or t.ended and now - t.ended < M.LINGER) then
         if first then put(g[1], { { g[2], "HellionHeading" } }, { gap = 1 }) end
         first, any = false, true
-        local facts = t.kind == "agent" and join(t.type, figures(t, s.now, ""), t.done and "done" or t.now) or t.done and join(t.last, took(t, s.now)) or join(took(t, s.now), t.now)
+        local facts = t.kind == "agent" and join(t.type, figures(t, now, ""), t.done and "done" or t.now) or t.done and join(t.last, took(t, now)) or join(took(t, now), t.now)
         entry(t.id, t.bad and "✗" or t.done and "✓" or "⠿", t.bad and "HellionToolError" or t.done and "HellionToolDone" or "HellionShell", t.title, facts)
       end
     end

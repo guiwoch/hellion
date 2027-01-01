@@ -143,10 +143,13 @@ local function compare(name, cols, state)
       S.panel.extra = { { text = t, hls = h } }
     end
   end
+  local real_time = os.time
+  if state.now then os.time = function(t) return t == nil and state.now or real_time(t) end end
   render.redraw(S)
   if state.status then
     api.nvim_buf_set_extmark(buf, S.ns, api.nvim_buf_line_count(buf) - 1, 0, { virt_text = S.row_chunks(S.spinner[1]), virt_text_pos = "eol", hl_mode = "combine" })
   end
+  os.time = real_time
   local old, rows = grid(win)
   local old_places = places(win)
   vim.cmd("enew")
@@ -230,7 +233,7 @@ viewing("an agent at work", 100, { kind = "agent", title = "look for the leak", 
 viewing("an agent that is done", 70, { kind = "agent", title = "look", type = "Explore", tools = 1, done = true, ended = NOW, state = "done" }, { item("text", "r1", { text = ANSWER }) })
 viewing("a shell", 90, { kind = "shell", title = "build it all", command = "make all && " .. ("echo done "):rep(5), body = "one\n  two\n" .. ("wide "):rep(9) .. "\nlast" }, {})
 viewing("a shell that failed", 90, { kind = "shell", title = "build it all", command = "make", done = true, bad = true, ended = NOW, last = "exit 2", state = "failed", body = "" }, {})
-local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
+local path, only = vim.env.TRANSCRIPT, tonumber(vim.env.ONLY)
 if path then -- a real one: folded and open
   ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)
   local open = {}
@@ -239,8 +242,11 @@ if path then -- a real one: folded and open
   compare("real, folded", vim.o.columns, { items = ITEMS })
   compare("real, open", vim.o.columns, { items = ITEMS, open = open })
 else
-  c[3].items = c[3].items or ITEMS
-  for _, it in ipairs(c[3].items) do if it.output == false then it.output = nil end end
-  compare(c[1], tonumber(vim.env.WIDE) or c[2], c[3])
+  local list = only and { CASES[only] } or CASES
+  for _, c in ipairs(list) do
+    c[3].items = c[3].items or ITEMS
+    for _, it in ipairs(c[3].items) do if it.output == false then it.output = nil end end
+    compare(c[1], tonumber(vim.env.WIDE) or c[2], c[3])
+  end
 end
 finish(bad == 0 and 0 or 1)

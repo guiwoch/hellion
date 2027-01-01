@@ -8,7 +8,7 @@ P.__index = P
 
 function P:wait(ms) -- (any pace but the agent's own is the preset's)
   local me = self.run
-  vim.defer_fn(function() if self.gallery.run == me then self.gallery:resume(me) end end, math.ceil(ms * G.PACE))
+  vim.defer_fn(function() if self.gallery.run == me and self.gallery.talk.view:alive() then self.gallery:resume(me) end end, math.ceil(ms * G.PACE))
   coroutine.yield()
 end
 function P:show(x, act) self.gallery.talk:show(vim.tbl_extend("force", { items = vim.deepcopy(self.items) }, x or {}), act) end
@@ -97,6 +97,7 @@ function M:resume(run)
 end
 function M:to_end() self.talk.doc:to_end(self.talk.view) end
 function M:line(ended)
+  if not vim.api.nvim_win_is_valid(self.talk.view.win) then return end
   vim.wo[self.talk.view.win].statusline = (" %%#HellionHeading#%d/%d %s%%#HellionDim#%s%%<%%= %s ×%.2g · n/p scene · space again · t preset · +/- speed · q quit ")
     :format(self.at, #G.scenes, G.scenes[self.at].name, ended and " ■" or "", G.PRESETS[self.preset], require("engine").motion.speed)
 end

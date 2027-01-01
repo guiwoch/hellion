@@ -1,7 +1,7 @@
 -- What nvim is set to here. Numbers, the cursor's line and the like are part of how a conversation looks.
 return function()
   for k, v in pairs({
-    termguicolors = true, title = true, mouse = "a", confirm = true,
+    termguicolors = true, title = true, mouse = "a", mousescroll = "ver:3,hor:0", confirm = true,
     -- a window: set for all, a conversation or a box sets what it wants differently
     number = true, relativenumber = true, cursorline = true, signcolumn = "yes",
     -- (two cells before and two after the number, where signs would be)
@@ -13,8 +13,6 @@ return function()
     expandtab = true, tabstop = 4, softtabstop = 4, shiftwidth = 4, shiftround = true, smartindent = true, virtualedit = "block",
     ignorecase = true, smartcase = true, completeopt = "menu,menuone,noselect", jumpoptions = "view",
     timeoutlen = 300, updatetime = 50, undolevels = 10000,
-    -- what is copied here is meant for elsewhere
-    clipboard = "unnamedplus",
     swapfile = false, shada = "", modeline = false,
   }) do vim.o[k] = v end
   vim.opt.shortmess:append("WIcC")

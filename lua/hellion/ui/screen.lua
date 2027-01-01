@@ -37,7 +37,8 @@ function S.new(opts)
     if lhs:lower():find("^<leader>") then vim.keymap.set("n", lhs, function() s.on(action) end, { buffer = s.box.buf, desc = (opts.says or {})[action] }) end
   end
   s.group = api.nvim_create_augroup("hellion.screen" .. s.win, {})
-  api.nvim_create_autocmd({ "CursorMoved", "WinResized", "VimResized" }, { group = s.group, callback = function() s:line() end })
+  api.nvim_create_autocmd("CursorMoved", { group = s.group, buffer = s.talk.view.buf, callback = function() s:line() end })
+  api.nvim_create_autocmd({ "WinResized", "VimResized" }, { group = s.group, callback = function() s:line() end })
   api.nvim_set_current_win(s.win)
   s:facts(opts.facts)
   return s
@@ -56,6 +57,14 @@ function S:leave()
 end
 
 function S:show(x, act)
+  if self.box.asked and x.items then
+    local qid = self.box.asked.item and self.box.asked.item.question
+    if qid then
+      local waiting = false
+      for _, it in ipairs(x.items) do if it.question == qid and not it.output then waiting = true break end end
+      if not waiting then self.box:unask() end
+    end
+  end
   if x.status ~= nil and self.before ~= nil then self.before = x.status x = vim.tbl_extend("force", x, {}) x.status = nil end -- (one is writing an answer: that stays said)
   self.talk:show(x, act)
 end

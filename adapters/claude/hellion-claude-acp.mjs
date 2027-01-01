@@ -67,8 +67,18 @@ if (proto && typeof proto.prompt === "function" && typeof proto.steer === "funct
     const orig = proto[name];
     proto[name] = function (params, ...rest) {
       const pastes = params?._meta?.hellion?.pastes;
-      if (Array.isArray(pastes) && pastes.length && params.sessionId) waiting.set(params.sessionId, pastes.map(String));
-      return orig.call(this, params, ...rest);
+      const entry = Array.isArray(pastes) && pastes.length && params.sessionId ? pastes.map(String) : null;
+      if (entry) waiting.set(params.sessionId, entry);
+      const cleanup = () => { if (entry && waiting.get(params.sessionId) === entry) waiting.delete(params.sessionId); };
+      try {
+        const ret = orig.call(this, params, ...rest);
+        if (ret && typeof ret.finally === "function") return ret.finally(cleanup);
+        cleanup();
+        return ret;
+      } catch (e) {
+        cleanup();
+        throw e;
+      }
     };
   }
   const push = Pushable.prototype.push;
@@ -113,10 +123,16 @@ if (proto && typeof proto.steer === "function" && typeof Pushable?.prototype?.pu
     let res;
     try {
       res = await steer.call(this, params, ...rest);
+    } catch (e) {
+      if (at.steerId) watched.delete(at.steerId);
+      throw e;
     } finally {
       if (steering.get(sessionId) === at) steering.delete(sessionId);
     }
-    if (res?.outcome !== "injected" || !at.steerId) return res;
+    if (res?.outcome !== "injected" || !at.steerId) {
+      if (at.steerId) watched.delete(at.steerId);
+      return res;
+    }
     const meta = res._meta ?? {};
     return { ...res, _meta: { ...meta, hellion: { ...(meta.hellion ?? {}), steerId: at.steerId } } };
   };
@@ -192,7 +208,10 @@ if (proto && typeof proto.prompt === "function") {
   const prompt = proto.prompt;
   proto.prompt = function (params, ...rest) {
     try { tap(this, params?.sessionId); } catch (e) { warn(`tokens (${e?.message})`); }
-    return prompt.call(this, params, ...rest);
+    const ret = prompt.call(this, params, ...rest);
+    // Also check right after prompt() starts in case session.query was created lazily inside prompt()
+    try { tap(this, params?.sessionId); } catch (e) { warn(`tokens (${e?.message})`); }
+    return ret;
   };
   extensions.push("tokens");
 } else warn("tokens (ClaudeAcpAgent.prompt not found)");

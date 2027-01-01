@@ -57,8 +57,14 @@ blocks.add("hellion.message", function(data, text, width, indent)
       local out = lead and { 0, #lead_hl[1], lead_hl[2] } or {}
       blocks.cut(spans, a, b, off, out)
       local row = ((lead or "") .. t:sub(a + 1, b)):gsub("%s+$", "")
-      for from, to in row:gmatch("()%[Image\194\160#%d+%]()") do vim.list_extend(out, { from - 1, to - 1, "HellionImage" }) end
+      local imgs
+      for from, num, to in row:gmatch("()%[Image\194\160#(%d+)%]()") do
+        vim.list_extend(out, { from - 1, to - 1, "HellionImage" })
+        imgs = imgs or {}
+        imgs[#imgs + 1] = { from - 1, to - 1, tonumber(num) }
+      end
       L.add(row, out, nil, i > 1 and blocks.join(t:sub(p[i - 1] + 1, p[i] - 1), off) or nil)
+      if imgs then L.marks[#L.rows] = { imgs = imgs } end
     end
   end
   local BAR = { "│ ", "HellionQueuedBar" }

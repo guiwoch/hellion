@@ -18,11 +18,11 @@ local function parts_of(f, named, squeeze, now)
   end
   if named and f.name then add(f.name, "HellionNote") end
   if f.folder and squeeze < 2 then
-    add(f.folder:match("([^/]+)/*$") or "/", "HellionBullet", f.branch and " (" .. f.branch .. ")" or "", "HellionDim")
+    add(f.folder:match("([^/]+)/*$") or "/", "HellionBullet", (f.branch or "") ~= "" and " (" .. f.branch .. ")" or "", "HellionDim")
   end
   if f.model then add(f.model, "HellionToolName", squeeze < 1 and f.effort and " " .. f.effort or "", "HellionDim", f.fast and " fast" or "", "HellionHeading") end
   if f.context then
-    local n = squeeze < 2 and math.min(8, math.floor(f.context / 12.5 + 0.5)) or 0
+    local n = squeeze < 2 and math.max(0, math.min(8, math.floor(f.context / 12.5 + 0.5))) or 0
     add("ctx ", "HellionDim", ("━"):rep(n), level(f.context), squeeze < 2 and ("─"):rep(8 - n) or "", "HellionRule", (" %d%%"):format(f.context), level(f.context))
   end
   if squeeze < 4 then
@@ -57,7 +57,7 @@ function M.line(f, cols, at, now, width)
   local out = { "%#HellionRule#─" }
   local function put(t) for i = 1, #t, 2 do if t[i] ~= "" then out[#out + 1] = "%#" .. t[i + 1] .. "#" .. t[i]:gsub("%%", "%%%%") end end end
   put(badge) out[#out + 1] = " %#HellionRule#%=" put(parts)
-  out[#out + 1] = "%#HellionRule# · %#HellionDim#%l/%L %#HellionRule#──"
+  out[#out + 1] = (#parts > 0 and "%#HellionRule# · " or "") .. "%#HellionDim#%l/%L %#HellionRule#──"
   return table.concat(out)
 end
 

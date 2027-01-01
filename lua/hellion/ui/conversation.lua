@@ -48,9 +48,13 @@ local function first_line(text)
   return ""
 end
 function item.thought(it, add, s)
-  local open = s.open[it.id] or false
-  local parts = { { (open and "∵ " or "∴ ") .. (it.live and "Thinking" or "Thought"), "HellionThoughtHead" } }
-  if not open then parts[2], parts[3] = { "  ", "HellionDim" }, { first_line(it.text), "HellionNote", cut = true, least = 12 } end
+  local open = s.open[it.id] or (s.thought_live and it.live and s.working) or false
+  local glyph = open and "∵" or "∴"
+  local parts = {
+    { glyph, "HellionThoughtHead", beat = it.live and s.working and { "hellion.thought" } or nil },
+    { " " .. (it.live and "Thinking" or "Thought"), "HellionThoughtHead" },
+  }
+  if not open then parts[#parts + 1], parts[#parts + 2] = { "  ", "HellionDim" }, { first_line(it.text), "HellionNote", cut = true, least = 12 } end
   add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = open, guide = look.THOUGHT, turn = "turn" })
   add(it.id .. "/text", { kind = "markdown", style = "hellion", under = it.id, indent = 2, margin = look.DEEP, text = it.text, base = "HellionThought", live = it.live or false,
     pace = "hellion.words", motion = "hellion.thought" })
@@ -87,7 +91,8 @@ end
 function item.tool(it, add, s)
   if it.ask then return ask.describe(it, add, s) end
   local out = it.output
-  local parts = { { "⏺", not out and "HellionToolRunning" or out.error and "HellionToolError" or "HellionToolDone", beat = not out and s.working and { "hellion.tool" } or nil }, { " " .. it.name, "HellionToolName" } }
+  local pulsing = not out and (s.working or it.agent or it.shell)
+  local parts = { { "⏺", not out and "HellionToolRunning" or out.error and "HellionToolError" or "HellionToolDone", beat = pulsing and { "hellion.tool" } or nil }, { " " .. it.name, "HellionToolName" } }
   local function put(text, hl, more) parts[#parts + 1] = vim.tbl_extend("force", { text, hl }, more or {}) end
   if it.via then put(" via " .. it.via, "HellionDim") end
   if it.progs and #it.progs > 0 then
@@ -116,7 +121,7 @@ end
 
 -- a turn's work block ------------------------------------------------------------------
 
-local function work_head(items, open)
+local function work_head(items, open, working)
   local calls, thoughts, failed, running, names, order = 0, 0, 0, nil, {}, {}
   for _, it in ipairs(items) do
     if it.kind == "tool" and not it.ask then
@@ -132,7 +137,10 @@ local function work_head(items, open)
   table.sort(order, function(a, b) if names[a] ~= names[b] then return names[a] > names[b] end return nth[a] < nth[b] end)
   local parts = { { open and "▾ " or "▸ ", "HellionDim" }, { "work · " .. some(calls, "step") .. (thoughts > 0 and " · " .. some(thoughts, "thought") or ""), "HellionWork" } }
   if failed > 0 then parts[#parts + 1] = { (" · %d failed"):format(failed), "HellionToolError" } end
-  if running and open then parts[#parts + 1] = { " · running " .. running, "HellionToolName" } end
+  if running and open then
+    parts[#parts + 1] = { " · running " .. running, "HellionToolName" }
+    if working then parts[#parts + 1] = { " ", "HellionDim" } parts[#parts + 1] = { "⏺", "HellionToolRunning", beat = { "hellion.tool" } } end
+  end
   local list = "  "
   for _, n in ipairs(order) do list = list .. ("  %s %d"):format(n, names[n]) end
   parts[#parts + 1] = { list, "HellionDim", cut = true }
@@ -149,7 +157,8 @@ local function shown(block, answer)
   if at then show[block[at]] = true end
   for i = (at or 0) + 1, #block do
     local it = block[i]
-    if it.kind == "tool" and not it.ask or it.kind == "task" then calls[#calls + 1] = it end
+    if it.kind == "tool" and not it.ask or it.kind == "task" then calls[#calls + 1] = it
+    elseif it.kind == "thought" and it.live then show[it] = true end
   end
   for i = math.max(1, #calls - M.PEEK + 1), #calls do show[calls[i]] = true end
   return show, math.max(0, #calls - M.PEEK), at and block[at].id or "start"
@@ -197,7 +206,7 @@ function M.describe(s)
           nxt = nxt and nxt.item and nxt.item.kind == "text" and nxt.item or nil
           if nxt and nxt.live and not open then held = nxt end
           local show, before, step = shown(seg.work, nxt and not nxt.live and nxt or nil)
-          put(seg.id, { kind = "line", indent = IN, margin = BAND, band = { "HellionWorkBand", #"▸ " }, parts = work_head(seg.work, open), gap = gap("work"), guide = look.STEP,
+          put(seg.id, { kind = "line", indent = IN, margin = BAND, band = { "HellionWorkBand", #"▸ " }, parts = work_head(seg.work, open, s.working), gap = gap("work"), guide = look.STEP,
             step = not open and step or nil })
           local noted = open or before == 0
           for _, it in ipairs(seg.work) do

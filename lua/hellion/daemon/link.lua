@@ -44,8 +44,8 @@ function L:again(err)
     local cmd = self.opts.command or { "helliond" }
     local ok, why = pcall(vim.system, cmd, { detach = true, env = self.opts.env })
     if not ok then return self:give_up(tostring(why)) end
-  elseif self.tries > 100 then return self:give_up("no daemon: " .. err) end
-  vim.defer_fn(function() self:connect() end, 30)
+  elseif self.tries > 220 then return self:give_up("no daemon: " .. err) end
+  vim.defer_fn(function() self:connect() end, self.tries <= 100 and 30 or 100)
 end
 function L:give_up(why)
   for _, cb in pairs(self.waiting) do cb(nil, why) end
@@ -58,6 +58,7 @@ function L:lost()
   local waiting = self.waiting
   self.waiting = {}
   for _, cb in pairs(waiting) do cb(nil, "the daemon went away") end
+  if self.opts.lost then self.opts.lost() end
   self:connect()
 end
 
@@ -80,7 +81,13 @@ function L:read(data)
 end
 
 function L:write(m)
-  if self.pipe then self.pipe:write(vim.json.encode(m) .. "\n") else self.queue[#self.queue + 1] = m end
+  if self.pipe and not self.pipe:is_closing() then
+    local pipe = self.pipe
+    local ok = pcall(pipe.write, pipe, vim.json.encode(m) .. "\n", function(err)
+      if err then vim.schedule(function() if self.pipe == pipe then self:lost() end end) end
+    end)
+    if not ok then self.queue[#self.queue + 1] = m self:lost() end
+  else self.queue[#self.queue + 1] = m end
 end
 -- what: an action of the daemon's schema. done(answer, why not)
 function L:ask(what, x, done)

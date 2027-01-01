@@ -41,9 +41,16 @@ function M.show(prefix)
     api.nvim_win_close(win, true)
     api.nvim_buf_delete(buf, { force = true })
     if not ok or key == "\27" then return end
-    local lhs, more = vim.keycode(prefix) .. key, false
-    for _, x in ipairs(all) do if x[3] and vim.keycode(x[1]) == key then more = true end end
-    if not more then return api.nvim_feedkeys(lhs, "m", false) end
+    local lhs, more, matched = vim.keycode(prefix) .. key, false, false
+    for _, x in ipairs(all) do
+      if vim.keycode(x[1]) == key then
+        if x[3] then more = true else matched = true end
+      end
+    end
+    if not more then
+      if matched then api.nvim_feedkeys(lhs, "m", false) end
+      return
+    end
     prefix = prefix .. vim.fn.keytrans(key)
   end
 end

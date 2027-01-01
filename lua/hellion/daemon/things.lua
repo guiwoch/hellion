@@ -19,7 +19,8 @@ function T:joined(a)
     self.order, self.by, self.n = {}, {}, 0
   end
   for _, x in ipairs(a.things or a.news or {}) do self:take(x) end
-  self.n = a.n
+  self.n = a.n or self.n
+  self.epoch = a.epoch or self.epoch
 end
 
 -- one piece of news. false: known already. self.changed: the ids that are others than before, until somebody empties it
@@ -42,7 +43,7 @@ function T:take(x)
   end
   if x.grow then
     local old = t[x.grow] or ""
-    t[x.grow] = old .. x.text:sub(#old - x.at + 1)
+    t[x.grow] = old .. x.text:sub(math.max(1, #old - x.at + 1))
   end
   for k, v in pairs(x.set or {}) do t[k] = clean(v) end
   return true

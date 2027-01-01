@@ -32,8 +32,14 @@ function M.parts(lines, pastes)
     local s, e = at[p[1] + 1] + p[2], math.min(#text, (at[p[3] + 1] or #text) + p[4])
     if e > s then ranges[#ranges + 1] = { s, e } end
   end
-  table.sort(ranges, function(a, b) return a[1] < b[1] end)
+  table.sort(ranges, function(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] > b[2]) end)
+  local merged = {}
   for _, r in ipairs(ranges) do
+    local prev = merged[#merged]
+    if prev and r[1] <= prev[2] then prev[2] = math.max(prev[2], r[2])
+    else merged[#merged + 1] = { r[1], r[2] } end
+  end
+  for _, r in ipairs(merged) do
     if r[1] > pos then out[#out + 1] = { text:sub(pos + 1, r[1]), false } pos = r[1] end
     if r[2] > pos then out[#out + 1] = { text:sub(pos + 1, r[2]), true } pos = r[2] end
   end
@@ -86,7 +92,7 @@ function M.menu(found, chosen, width, most, wide)
   local high = math.min(most, #found)
   local top = math.max(1, math.min(chosen - math.floor(high / 2), #found - high + 1))
   local names, out = 0, {}
-  for i = top, top + high - 1 do names = math.max(names, #found[i].name + 1) end
+  for i = top, top + high - 1 do names = math.max(names, wide.width(found[i].name) + 1) end
   names = math.min(names, math.floor(width / 2))
   for i = top, top + high - 1 do
     local name = "/" .. found[i].name

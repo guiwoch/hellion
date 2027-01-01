@@ -1,5 +1,5 @@
 -- The row at the end of a conversation: what the agent is doing, or how it ended. Plain data in, plain data out.
--- s: see conversation.lua. s.status: { state = "working" | "compacting" | "waiting" | "answering" | "recording" | "done" | "interrupted" | "error",
+-- s: see conversation.lua. s.status: { state = "working" | "compacting" | "starting" | "waiting" | "answering" | "recording" | "done" | "interrupted" | "error",
 --   since = when it began, took = how long it took, activity, error, header = of the question being answered, speed = "~40 tok/s" }. s.now: the time.
 local look = require("hellion.ui.look")
 local M = {}
@@ -45,10 +45,13 @@ local function parts_of(s)
   local function time(secs) if secs then add("  " .. M.clock(secs), "HellionDim") end end
   local function going() time(x.since and (s.now or x.since) - x.since) end
   local activity = ""
-  if state == "working" or state == "compacting" then
+  if state == "working" and s.thought_bottom ~= false and busy(items) == "thought" then
+    add("∴", "HellionToolName", { beat = { "hellion.thought" } })
+    add(" ", "HellionToolName") add("Thinking", "HellionToolName") going()
+  elseif state == "working" or state == "compacting" or state == "starting" then
     add("⠋", "HellionToolName", { beat = { "hellion.spinner" } })
     add(" ", "HellionToolName") add(state, "HellionDim") going()
-    if state == "working" and not busy(items) then activity = x.activity or "" end
+    if state == "working" and (not busy(items) or s.thought_bottom == false and busy(items) == "thought") then activity = x.activity or "" end
     local c = state == "compacting" and M.compacting(s)
     if c then
       add("  ·  " .. (c.trigger == "auto" and "auto" or "by you"), "HellionDim")
@@ -67,10 +70,12 @@ local function parts_of(s)
   elseif state == "error" then
     add("✗ ", "DiagnosticError") add(x.error or "failed", "DiagnosticError", { cut = true }) time(x.took)
   else
-    add(unpack(ENDED[state])) add(state, "HellionDim") time(x.took)
+    local icon = ENDED[state] or { "· ", "HellionDim" }
+    add(icon[1], icon[2]) add(state, "HellionDim") time(x.took)
   end
   if activity ~= "" then add("  ·  " .. activity, "HellionToolHint", { cut = true, least = 13 }) end
   if (x.speed or "") ~= "" then add("  ·  " .. x.speed, "HellionDim") end
+  if s.status_fade and out[1] and not out[1].beat then out[1].beat = { "hellion.status_fade", s.status_fade } end
   return out
 end
 

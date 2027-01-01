@@ -42,7 +42,7 @@ function S:press(e)
   elseif e.action == "all" or e.action == "help" then self:show({ [e.action] = not self.state[e.action] })
   elseif e.action == "stop all" then self.on("stop all")
   elseif id == "session" then if e.action == "look" then self.on("look") end
-  else for _, t in ipairs(self.state.tasks) do if t.id == id then return self.on(e.action, id) end end end
+  else for _, t in ipairs(self.state.tasks or {}) do if t.id == id then return self.on(e.action, id) end end end
 end
 
 return S

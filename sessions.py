@@ -8,13 +8,16 @@ Commands:
   sessions.py title <provider> <id>  JSON {alias, title} of one session, for the tab's name
 """
 import argparse
+import fcntl
 import glob
 import json
 import os
 import re
+import selectors
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any
 
 
@@ -40,9 +43,10 @@ def load_state() -> dict[str, Any]:
 
 
 def save_state(data: dict[str, Any]) -> None:
-    path = state_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".sessions.", suffix=".tmp")
+    path = os.path.abspath(state_path())
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".sessions.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
@@ -116,7 +120,7 @@ def scan_claude_file(path: str) -> dict[str, Any] | None:
             elif from_head and not first_prompt and rtype == "user":
                 if rec.get("isMeta") or rec.get("isCompactSummary"):
                     continue
-                txt = extract_text(rec.get("message", {}).get("content"))
+                txt = extract_text((rec.get("message") or {}).get("content"))
                 if txt and not txt.lstrip().startswith(("<local-command", "<task-notification", "<system-reminder")):
                     first_prompt = clean_preview(txt)
 
@@ -126,10 +130,9 @@ def scan_claude_file(path: str) -> dict[str, Any] | None:
             inspect_lines(head, from_head=True)
             if st.st_size > 32768:
                 f.seek(max(0, st.st_size - 32768))
-                tail = f.read(32768).decode("utf-8", errors="ignore").splitlines()[1:]
+                raw_tail = f.read(32768).decode("utf-8", errors="ignore").splitlines()
+                tail = raw_tail[1:] if len(raw_tail) > 1 else raw_tail
                 inspect_lines(tail, from_head=False)
-            else:
-                inspect_lines(head, from_head=False)
     except OSError:
         return None
 
@@ -208,20 +211,31 @@ def list_agy_sessions() -> list[dict[str, Any]]:
     except OSError:
         return []
 
-    def rpc(mid: int, method: str, params: dict[str, Any]) -> dict[str, Any] | None:
+    def rpc(mid: int, method: str, params: dict[str, Any], timeout: float = 15.0) -> dict[str, Any] | None:
         assert proc.stdin and proc.stdout
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params}) + "\n")
         proc.stdin.flush()
-        while True:
-            line = proc.stdout.readline()
-            if not line:
-                return None
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if msg.get("id") == mid:
-                return msg
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                if not sel.select(left):
+                    return None
+                line = proc.stdout.readline()
+                if not line:
+                    return None
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(msg, dict) and msg.get("id") == mid:
+                    return msg
+        finally:
+            sel.close()
 
     try:
         init = rpc(1, "initialize", {
@@ -301,37 +315,42 @@ def cmd_list() -> None:
 
 
 def cmd_set(args: argparse.Namespace) -> None:
-    state = load_state()
-    k = key_for(args.provider, args.id)
-    entry = dict(state["sessions"].get(k) or {})
-    if args.pin is not None:
-        entry["pinned"] = args.pin == "1"
-        if entry["pinned"]:
-            entry["parked"] = False
-    if args.park is not None:
-        entry["parked"] = args.park == "1"
-        if entry["parked"]:
-            entry["pinned"] = False
-    if args.alias is not None:
-        alias = args.alias.strip()
-        if alias:
-            entry["alias"] = alias
+    path = os.path.abspath(state_path())
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lock_path = path + ".lock"
+    with open(lock_path, "a+", encoding="utf-8") as lockf:
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+        state = load_state()
+        k = key_for(args.provider, args.id)
+        entry = dict(state["sessions"].get(k) or {})
+        if args.pin is not None:
+            entry["pinned"] = args.pin == "1"
+            if entry["pinned"]:
+                entry["parked"] = False
+        if args.park is not None:
+            entry["parked"] = args.park == "1"
+            if entry["parked"]:
+                entry["pinned"] = False
+        if args.alias is not None:
+            alias = args.alias.strip()
+            if alias:
+                entry["alias"] = alias
+            else:
+                entry.pop("alias", None)
+        if args.cwd is not None and args.cwd.strip():
+            entry["cwd"] = args.cwd.strip()
+        if args.title is not None and args.title.strip():
+            entry["title"] = args.title.strip()
+        if args.mtime is not None:
+            entry["mtime"] = int(args.mtime)
+
+        # Prune completely empty metadata entries
+        if not any(entry.get(f) for f in ("pinned", "parked", "alias")):
+            state["sessions"].pop(k, None)
         else:
-            entry.pop("alias", None)
-    if args.cwd is not None and args.cwd.strip():
-        entry["cwd"] = args.cwd.strip()
-    if args.title is not None and args.title.strip():
-        entry["title"] = args.title.strip()
-    if args.mtime is not None:
-        entry["mtime"] = int(args.mtime)
+            state["sessions"][k] = entry
 
-    # Prune completely empty metadata entries
-    if not any(entry.get(f) for f in ("pinned", "parked", "alias")):
-        state["sessions"].pop(k, None)
-    else:
-        state["sessions"][k] = entry
-
-    save_state(state)
+        save_state(state)
     json.dump(entry, sys.stdout, ensure_ascii=False)
 
 
@@ -374,8 +393,9 @@ def cmd_title(provider: str, sid: str) -> None:
         roots = os.environ.get("HELLION_CLAUDE_DIRS")
         roots = [d for d in roots.split(os.pathsep) if d] if roots is not None else (
             [os.path.expanduser("~/.claude/projects")] + glob.glob(os.path.expanduser("~/.claude-*/projects")))
+        safe_sid = glob.escape(os.path.basename(sid))
         for root in roots:
-            files = glob.glob(os.path.join(root, "*", sid + ".jsonl"))
+            files = glob.glob(os.path.join(root, "*", safe_sid + ".jsonl"))
             item = scan_claude_file(os.path.realpath(files[0])) if files else None
             if item:
                 title = item["title"]

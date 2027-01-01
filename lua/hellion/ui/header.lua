@@ -22,7 +22,7 @@ local function wide(fact)
 end
 
 blocks.add("hellion.header", function(data, _, width)
-  local room = math.max(10, width - look.TEXT)
+  local room = math.max(1, math.min(width, width - look.TEXT))
   local rows, spans, list, widest = {}, {}, facts(data), 0
   local function put(i, parts)
     for _, p in ipairs(parts) do
@@ -47,8 +47,26 @@ blocks.add("hellion.header", function(data, _, width)
   for _, f in ipairs(list) do
     local n = wide(f)
     if n > room then
-      local s = f[1][1]
-      f, n = { { "…" .. vim.fn.strcharpart(s, vim.fn.strchars(s) - room + 1), f[1][2] } }, room
+      local tail, left = {}, math.max(0, room - 1)
+      for i = #f, 1, -1 do
+        local txt, hl = f[i][1], f[i][2]
+        local w = blocks.width(txt)
+        if w <= left then
+          table.insert(tail, 1, { txt, hl })
+          left = left - w
+        elseif left > 0 then
+          local chars = vim.fn.strchars(txt)
+          local lo, hi = 0, chars
+          while lo < hi do
+            local mid = math.ceil((lo + hi) / 2)
+            if blocks.width(vim.fn.strcharpart(txt, chars - mid)) <= left then lo = mid else hi = mid - 1 end
+          end
+          if lo > 0 then table.insert(tail, 1, { vim.fn.strcharpart(txt, chars - lo), hl }) end
+          break
+        else break end
+      end
+      table.insert(tail, 1, { "…", tail[1] and tail[1][2] or f[1][2] })
+      f, n = tail, wide(tail)
     end
     if at and used + blocks.width(SEP) + n <= room then
       put(at, { { SEP, "HellionRule" } })
