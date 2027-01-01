@@ -250,7 +250,7 @@ impl Hub {
     fn list(&self) -> Value {
         let mut all: Vec<(&String, &Map<String, Value>)> = self.listed.iter().collect();
         all.sort_by_key(|(_, f)| std::cmp::Reverse(f.get("used").and_then(Value::as_u64).unwrap_or(0)));
-        json!({ "sessions": all.into_iter().map(|(id, f)| json!({ "session": id, "set": f })).collect::<Vec<_>>() })
+        json!({ "daemon_version": env!("CARGO_PKG_VERSION"), "sessions": all.into_iter().map(|(id, f)| json!({ "session": id, "set": f })).collect::<Vec<_>>() })
     }
 
     /// All as it is now and the number of it, then every change; or with `from` and matching `epoch`, what came after that number.
@@ -268,9 +268,9 @@ impl Hub {
         let n = o.s.book.store.n;
         let cur_epoch = o.s.book.store.epoch.clone();
         if let Some(from) = from.filter(|f| *f <= n && epoch == Some(cur_epoch.as_str())) {
-            if let Some(news) = store::since(&path, from) { return Ok(json!({ "n": n, "epoch": cur_epoch, "news": news })) }
+            if let Some(news) = store::since(&path, from) { return Ok(json!({ "n": n, "epoch": cur_epoch, "daemon_version": env!("CARGO_PKG_VERSION"), "news": news })) }
         }
-        Ok(json!({ "n": n, "epoch": cur_epoch, "things": o.s.book.store.all() }))
+        Ok(json!({ "n": n, "epoch": cur_epoch, "daemon_version": env!("CARGO_PKG_VERSION"), "things": o.s.book.store.all() }))
     }
 
     fn load(&mut self, id: &str) -> Result<(), String> {

@@ -18,6 +18,7 @@ helliond do ACTION [name=value …]   ask it for something, e.g.  do session.new
 helliond watch [SESSION]       all that happens, as it does; without a session: the list
 helliond schema                what exists and what can be asked
 helliond where                 its socket
+helliond --version             print daemon version
 
 A value that is JSON is taken as such. Kept in $HELLION_HOME, or ~/.local/state/hellion.";
 
@@ -87,6 +88,7 @@ fn main() {
         ["watch", s] => ask(&dir, &json!({ "id": 1, "do": "join", "session": s }), true),
         ["schema"] => { println!("{:#}", *helliond::schema::SCHEMA); Ok(()) }
         ["where"] => { println!("{}", dir.join("socket").display()); Ok(()) }
+        ["-V"] | ["--version"] | ["version"] => { println!("helliond {}", env!("CARGO_PKG_VERSION")); Ok(()) }
         _ => { println!("{HELP}"); Ok(()) }
     };
     if let Err(e) = done { eprintln!("{e}"); std::process::exit(1) }

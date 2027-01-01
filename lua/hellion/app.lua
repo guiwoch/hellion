@@ -89,6 +89,14 @@ function A:join()
     if id ~= self.id then return end
     if no then return self.screen:show({ status = { state = "error", error = no } }) end
     local first = self.things.n == 0
+    if first and not A._warned_daemon then
+      local want = require("hellion.version"):match("^%d+%.%d+%.%d+")
+      local got = type(x.daemon_version) == "string" and x.daemon_version or nil
+      if want and got ~= want then
+        A._warned_daemon = true
+        vim.notify(("Running helliond is v%s; client is v%s. Restart helliond when convenient."):format(got or "<0.3.0", want), vim.log.levels.WARN)
+      end
+    end
     self.things:joined(x)
     self:draw(first and "at once" or nil)
     if first then self.screen:to_end() end
