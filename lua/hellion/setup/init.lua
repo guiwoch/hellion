@@ -42,6 +42,7 @@ function M.start(root)
   M.load()
   require("hellion.markdown").highlights()
   require("hellion.ui.motion").setup("snappy")
+  if vim.env.HELLION_GALLERY then M.gallery = require("hellion.gallery").start() return end
   local open = asked()
   local own = vim.fs.joinpath(vim.fs.dirname(root), "hellion-daemon/target/release/helliond")
   open.daemon = { vim.env.HELLION_DAEMON or vim.uv.fs_stat(own) and own or "helliond" }
