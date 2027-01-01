@@ -2,6 +2,7 @@
 # the conversation on the engine: alike with today's cell by cell, grown in steps, and its parts kept apart
 cd "$(dirname "$0")/.." || exit 1
 bad=0
+if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" lua/hellion/reading.lua lua/hellion/daemon/things.lua; then echo "FAIL reading and things are data in, data out: they may not touch nvim"; bad=1; fi
 for f in turns conversation sync passing ask acts status draft bar; do
   if grep -n "vim\.api\|vim\.cmd\|vim\.fn\|vim\.wo\|vim\.bo" "lua/hellion/ui/$f.lua"; then echo "FAIL $f.lua is data in, data out: it may not touch nvim"; bad=1; fi
 done
@@ -10,6 +11,7 @@ if grep -rhno 'require("hellion[^"]*")' lua/hellion/ui | grep -v 'hellion\.ui\.\
 if grep -rn '(" "):rep([^)]* - ' lua/hellion/ui | grep -v "logo.WIDTH\|names - \|digits\|#lead"; then echo "FAIL bands are the engine's (blocks.edge)"; bad=1; fi
 nvim --clean --headless -l tests/parts.lua || bad=1
 nvim --clean --headless -l tests/typing.lua & pids=$!
+nvim --clean --headless -l tests/app.lua & pids="$pids $!"
 tests/same.sh & pids="$pids $!"
 for seed in 1 2 3; do nvim --clean --headless -l tests/steps.lua $seed & pids="$pids $!"; done
 for p in $pids; do wait "$p" || bad=1; done

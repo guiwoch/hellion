@@ -1,6 +1,6 @@
 -- The box one writes in, under a conversation. nvim's own typing; here is what it means.
 -- box.new{ win = the conversation's, commands = function() -> { { name, desc, hint }, … }, clip = function() -> file | nil, failed,
---   on(what, …) }: "send" ({ parts = { { text, pasted }, … }, text, images = { [n] = file } }) -> true when taken, else it stays;
+--   on(what, …) }: "send" ({ parts = { { text, pasted }, … }, text, images = { [n] = file }, draft }) -> true when taken, else it stays;
 --   "answer" (text): what one was asked to write (box:ask); "leave"; "changed": for saving the draft
 local engine, draft = require("engine"), require("hellion.ui.draft")
 local api = vim.api
@@ -103,7 +103,7 @@ function B:send()
     return self.on("answer", text, asked)
   end
   if text == "" then return end
-  if self.on("send", { text = text, parts = draft.parts(lines, pasted(self)), images = vim.deepcopy(self.images) }) then
+  if self.on("send", { text = text, parts = draft.parts(lines, pasted(self)), images = vim.deepcopy(self.images), draft = self:draft() }) then
     self:set("") vim.cmd("stopinsert") self.on("leave")
   end
 end
