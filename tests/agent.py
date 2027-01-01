@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A small agent for the tests. What a prompt says is what it does, word by word:
-say X | think X | call NAME | write FILE X | sh COMMAND | ask | env NAME | allow | wait | die | fail | shell. It remembers what was said, for session/load."""
+say X | think X | call NAME | write FILE X | sh COMMAND | ask | env NAME | allow | wait | die | fail | shell FILE | agent X. It remembers what was said, for session/load."""
 import json, os, subprocess, sys
 store = os.environ["AGENT_STORE"]
 lines = iter(sys.stdin.readline, "")
@@ -61,7 +61,11 @@ def turn(m):
                 if m2.get("method") == "session/cancel": return {"stopReason": "cancelled"}
                 later.append(m2)
         elif do == "shell":
-            up("async_task_spawned", asyncTaskId="s1", taskType="shell", description="build", canStop=True)
+            up("async_task_spawned", asyncTaskId="s1", taskType="shell", description="build", canStop=True, **({"outputFilePath": os.path.abspath(x)} if x else {}))
+        elif do == "agent":
+            up("tool_call", toolCallId="g1", title="Agent", kind="think", rawInput={"description": x, "prompt": "find " + x, "subagent_type": "Explore"}, _meta={"claudeCode": {"toolName": "Agent"}})
+            up("subagent_spawned", subagentSessionId="sub1", toolCallId="g1", description=x)
+            for t in ["looked ", "for " + x]: out({"method": "session/update", "params": {"sessionId": "sub1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}}})
         elif do == "die": print("out of memory", file=sys.stderr, flush=True); os._exit(3)
         elif do == "fail": return None
     return {"stopReason": "end_turn"}
