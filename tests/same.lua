@@ -1,0 +1,153 @@
+-- The same conversation drawn by today's renderer and by the engine: every cell compared.
+-- tests/same.sh [case:columns]
+-- Where the engine differs on purpose, today's is put right here before comparing:
+--   bands inside a work block end where all others do (today's stop 2 cells sooner)
+--   of two colours on the same code the later wins, as in any window (today's are in no set order)
+--   a long hint after a list of programs isn't cut a cell early ("·" counted in bytes): not tried here
+--   code with tabs or control characters is wrapped by its width, not its bytes, so it never passes the edge: transcript.lua has none
+--   a work line too long for its row is cut with "…" (today's runs on into the next): transcript.lua has short names
+--   a long line in an answer's block of code goes on inside its band (today's spills out of it): transcript.lua clips them
+--   a changed line that just fills its row has no band beyond the edge (today's adds one cell)
+--   tools used equally often are listed as they came (today's in no set order)
+local root = vim.fn.getcwd()
+vim.opt.rtp:prepend(root)
+package.path = (vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine") .. "/lua/?.lua;" .. (vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine") .. "/lua/?/init.lua;" .. package.path
+local api, fn = vim.api, vim.fn
+vim.o.termguicolors, vim.o.laststatus = true, 0
+require("hellion.markdown").highlights()
+local tree, set = require("hellion.tree"), api.nvim_buf_set_extmark
+local nest = tree.nest
+tree.nest = function(...)
+  local rows = nest(...)
+  for i, r in ipairs(rows) do if r.band_w then rows[i] = vim.tbl_extend("force", r, { band_w = r.band_w + 2 }) end end
+  return rows
+end
+local sort = table.sort
+table.sort = function(t, less) -- (equals stay as they were)
+  if not less then return sort(t) end
+  for i = 2, #t do
+    local x, k = t[i], i - 1
+    while k > 0 and less(x, t[k]) do t[k + 1], k = t[k], k - 1 end
+    t[k + 1] = x
+  end
+end
+local turn = 0
+api.nvim_buf_set_extmark = function(buf, ns, l, c, o)
+  if o.priority == 100 and o.hl_group:byte() == 64 then turn = turn + 1 o.priority = 100 + turn % 60000 end
+  return set(buf, ns, l, c, o)
+end
+local render, talk = require("hellion.render"), require("hellion.ui.conversation")
+
+vim.o.swapfile = false
+local function item(kind, id, x) x.kind, x.id = kind, id return x end
+local LONG = "The adapter is started **once** and then kept, so a session that `ends early` leaves nothing behind while the view reads every row from the cache, *as it should*; see [the notes](http://x.y/z) for the rest of it — naïve “quotes” and 日本語 too."
+local ANSWER = LONG .. "\n\n## What changed\n\n- the first thing, which is short\n- the second, " .. LONG .. "\n  - deeper `one`\n1. numbered\n\n```lua\nlocal x = require('a').b -- note\nif x then return \"yes\" end\n```\n\n| File | What | Lines |\n|---|---|---|\n| `a.lua` | " .. LONG .. " | 12 |\n| b.lua | short | 3 |\n\n> quoted **words**\n\n---\n\nThe end."
+local DIFF = { { file = "/tmp/x/a.lua", hunks = { { old = 8, new = 8, lines = { " local a = 1", "-local b = 2", "+local b = 3 -- " .. ("long "):rep(40), " return a" } }, { old = 98, new = 98, lines = { "+x = 1" } } } } }
+local function tool(id, name, x) return item("tool", id, vim.tbl_extend("force", { name = name, hint = "", output = { body = "", lang = "" } }, x or {})) end
+local ITEMS = {
+  item("user", "u1", { ts = "20:28", text = "Fix the **thing** in `a.lua`\nand look at " .. LONG }),
+  item("thought", "h0", { text = "# Let me see\nwhat this is about, " .. LONG }),
+  item("text", "x1", { text = "I'll look at the files first." }),
+  tool("a1", "Read", { hint = "lua/hellion/render.lua" }),
+  tool("a2", "Bash", { hint = "grep -rn something", progs = { "grep", "sed" }, input = { body = "grep -rn x lua | head\ncat > a.py <<'EOF'\nprint('x')\nEOF", lang = "bash" }, output = { body = "one\ntwo " .. ("wide "):rep(50) .. "\nthree", lang = "" } }),
+  item("text", "x2", { text = "Now the edit:\n\n```lua\nreturn 1\n```" }),
+  tool("a3", "Edit", { hint = "a.lua" .. (" and"):rep(40), diff = DIFF, add = 2, rm = 1 }),
+  item("thought", "h1", { text = "Is that all?\n\nI think **so**." }),
+  tool("a4", "Bash", { hint = "make test " .. ("very "):rep(40), via = "codex", output = { body = "error: no", lang = "", error = true }, input = { body = "make test", lang = "bash" } }),
+  item("text", "x3", { text = ANSWER }),
+  item("task", "k1", { status = "completed", summary = 'Agent "look for the leak" completed', tools = 12, tokens = 45200, ms = 81000, agent = {} }),
+  item("compact", "c1", { trigger = "auto", pre = 150000, post = 32000, ms = 12000, summary = "What was **done** so far." }),
+  item("user", "u2", { ts = "20:31", text = "> the first line you wrote\n> and more\n\nwhy?\n<pasted_content id=\"3\">\n  some code\n</pasted_content id=\"3\">\nsee [Image #1]", images = { 1 } }),
+  item("text", "x4", { text = "Because." }),
+  item("queued", "q1", { ts = "20:33", text = "and this?" }),
+  tool("b1", "Read", { hint = "one" }), tool("b2", "Read", { hint = "two" }), tool("b3", "Grep", { hint = "three" }), tool("b4", "Read", { hint = "four" }), tool("b5", "Write", { hint = "five", output = false }),
+  item("pending", "p1", { text = "later" }),
+}
+for _, it in ipairs(ITEMS) do if it.output == false then it.output = nil end end
+
+-- what one sees of each cell, screen after screen down to the end
+local function grid(win)
+  api.nvim__inspect_cell(1, 0, 0) -- (the first look numbers the colours anew: what is on screen must be drawn after it)
+  local out, p = {}, api.nvim_win_get_position(win)
+  local high, wide, page = api.nvim_win_get_height(win), api.nvim_win_get_width(win), api.nvim_get_hl(0, { name = "Normal" }).bg
+  for top = 1, api.nvim_buf_line_count(0), high do
+    api.nvim_win_call(win, function() fn.winrestview({ topline = top, lnum = top, col = 0 }) end)
+    vim.cmd("redraw!")
+    for y = 1, high do
+      local row = {}
+      for x = 1, wide do
+        local a = api.nvim__inspect_cell(1, p[1] + y - 1, p[2] + x - 1)
+        local ch, h = a[1], a[2] or {}
+        local ink = ch:find("%S") and ("%s,%s,%s,%s"):format(h.foreground, h.bold, h.italic, h.underline) or ""
+        row[x] = { ch, ("%s %s"):format(h.background ~= page and h.background or "-", ink) }
+      end
+      out[#out + 1] = row
+    end
+  end
+  return out, api.nvim_buf_line_count(0)
+end
+local function line(r) local t = {} for i, c in ipairs(r) do t[i] = c[1] end return (table.concat(t):gsub("%s+$", "")) end
+
+local bad = 0
+local function compare(name, cols, state)
+  assert(vim.o.columns == cols, "the screen is not as wide as asked")
+  vim.cmd("silent! only! | enew")
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  for k, v in pairs({ number = false, wrap = true, linebreak = true, list = false, cursorline = false, signcolumn = "no" }) do vim.wo[k] = v end
+  local S = { win = win, buf = buf, ns = api.nvim_create_namespace("old"), items = state.items, cache = {}, ASK = { picks = {}, epoch = 0 }, open_tools = {}, work_open = {}, turn_closed = state.closed or {},
+    diagram_source = {}, diagram_epoch = 0, open_quotes = {}, quote_epoch = 0, placed = {}, last_rows = {}, marks = {}, key_first = {}, turns = {}, live_key = "", following = true,
+    acp_label = "claude", model_label = { name = "Opus", effort = "high" }, cwd = "/tmp/x" }
+  for id in pairs(state.open or {}) do S.open_tools[id], S.work_open[id] = true, true end
+  for id, q in pairs(state.quotes or {}) do for n in pairs(q) do S.open_quotes["quote:" .. id .. ":" .. n] = true end end
+  render.redraw(S)
+  local old, rows = grid(win)
+  vim.cmd("enew")
+  local doc = require("engine").new() doc.manual = true
+  doc:view({})
+  doc:apply(talk.describe(vim.tbl_extend("force", state, { label = "claude", model = S.model_label, cwd = S.cwd })))
+  local t = 0
+  repeat t = t + 16 local q, m = doc:frame(t) until not q and not m
+  if doc.refused then print(vim.inspect(doc.refused[1])) end
+  local new, rows2 = grid(win)
+  local chars, colours, shown = 0, 0, 0
+  for y = 1, math.min(#old, #new) do
+    local c, k, at = 0, 0, nil
+    for x = 1, #old[y] do
+      if old[y][x][1] ~= new[y][x][1] then c = c + 1 elseif old[y][x][2] ~= new[y][x][2] then k = k + 1 at = at or x end
+    end
+    chars, colours = chars + c, colours + k
+    if (c > 0 or k > 0) and shown < (tonumber(vim.env.MOST) or 8) then
+      shown = shown + 1
+      if c > 0 then print(("  row %d\n    old %s\n    new %s"):format(y, line(old[y]), line(new[y])))
+      else print(("  row %d, %d colours from col %d: old %s new %s | %s"):format(y, k, at, old[y][at][2], new[y][at][2], line(old[y]):sub(1, 60))) end
+    end
+  end
+  if rows ~= rows2 then print(("  %d rows, now %d"):format(rows, rows2)) chars = chars + 1 end
+  print(("%s %s, %d wide: %d rows, %d other characters, %d other colours"):format(chars + colours == 0 and "ok  " or "FAIL", name, cols, rows, chars, colours))
+  bad = bad + chars + colours
+end
+
+-- (tests/same.sh knows how wide each is)
+local CASES = {
+  { "folded", 140, {} },
+  { "all open", 140, { open = { ["work:u1"] = true, ["work:q1"] = true, a2 = true, a3 = true, a4 = true, h0 = true, h1 = true, c1 = true }, quotes = { u2 = { true } } } },
+  { "all open", 74, { open = { ["work:u1"] = true, ["work:q1"] = true, a2 = true, a3 = true, a4 = true, h0 = true, h1 = true, c1 = true } } },
+  { "a turn closed", 100, { closed = { u1 = true } } },
+  { "thinking", 110, { items = { ITEMS[1], item("thought", "l1", { text = "Let me see\n\nwhat **this** is", live = true }) } } },
+  { "answering", 110, { items = { ITEMS[1], ITEMS[4], ITEMS[5], item("text", "l2", { text = LONG .. "\n\n- one\n- two", live = true }) } } },
+  { "a tool running", 110, { items = { ITEMS[1], ITEMS[2], ITEMS[3], ITEMS[4], tool("l3", "Bash", { hint = "make", output = false }) } } },
+}
+local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
+if path then -- a real one: folded and open
+  ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)
+  local open = {}
+  for _, it in ipairs(ITEMS) do open[it.id], open["work:" .. it.id] = true, true end
+  open["work:start"] = true
+  compare("real, folded", vim.o.columns, { items = ITEMS })
+  compare("real, open", vim.o.columns, { items = ITEMS, open = open })
+else
+  c[3].items = c[3].items or ITEMS
+  for _, it in ipairs(c[3].items) do if it.output == false then it.output = nil end end
+  compare(c[1], c[2], c[3])
+end
+finish(bad == 0 and 0 or 1)
