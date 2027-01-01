@@ -38,6 +38,14 @@ T.done({
     T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend\n> q\n\n| a | b |\n|--|--|\n| 1 | *2* |\n"),
       { "one two", "", "three", "• a", "• b", "", "", "x = 1", "", "", "T", "end", "▏ q", "", "a │ b", "──┼──", "1 │ 2" })
   end },
+  { "markdown: a text that ends at the closing mark keeps its last line of code", function()
+    for _, mark in ipairs({ "```", "~~~" }) do
+      for _, lang in ipairs({ "lua", "" }) do
+        T.eq(rows(mark .. lang .. "\nx = 1\n" .. mark), { "", "x = 1", "" })
+        T.eq(rows(mark .. lang .. "\nx = 1\ny = 2"), { "", "x = 1", "y = 2", "" })
+      end
+    end
+  end },
   { "markdown: marks go, colours stay", function()
     local t, L = rows("a **b** `c` *d* [e](u) 2*3 x_y \\*z")
     T.eq(t, { "a b c d e 2*3 x_y *z" })

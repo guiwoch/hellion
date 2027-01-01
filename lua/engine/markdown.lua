@@ -239,12 +239,11 @@ function M.feed(L, s)
   local t = L.tail
   if L.rows then L.rows = vim.list_slice(L.rows) end
   if f then
-    if t ~= "" and not find(t, "^%s*`+$") then banded(L, t) end
-    if t ~= "" and not L.live and find(t, "^%s*" .. f.mark) then
-      L.n = L.n - 1
-      L.text[L.n + 1], L.spans[L.n + 1], L.over[L.n + 1] = nil, nil, nil
-    elseif t ~= "" and not L.live and f.lang ~= "" then
-      f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil
+    -- (a last line without its end: the closing mark isn't code, nor what may become one)
+    local closes = find(t, "^%s*" .. f.mark) or L.live and find(t, "^%s*[`~]+$")
+    if t ~= "" and not closes then
+      banded(L, t)
+      if not L.live and f.lang ~= "" then f.body[#f.body + 1] = t recolour_fence(L) f.body[#f.body] = nil end
     end
     banded(L, "")
   elseif t ~= "" then
