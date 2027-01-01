@@ -1,6 +1,7 @@
 -- A session from end to end: an nvim, the daemon, a fake agent.   DAEMON=…/helliond nvim --clean --headless -l tests/app.lua
-local root, engine = vim.fn.getcwd(), vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
-local daemon = vim.env.DAEMON or vim.uv.os_homedir() .. "/src/hellion-daemon/target/release/helliond"
+local root = vim.fn.getcwd()
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
+local daemon = vim.env.DAEMON or (root .. "/daemon/target/release/helliond")
 if vim.fn.executable(daemon) == 0 then print("skip  no daemon to try it with") os.exit(0) end
 local home = vim.fn.tempname()
 vim.fn.mkdir(home .. "/store", "p")

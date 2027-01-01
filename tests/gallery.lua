@@ -1,6 +1,7 @@
 -- A scene of the gallery plays to its end, ten times as fast.   nvim --clean --headless -l tests/gallery.lua SCENE
-vim.opt.rtp:prepend(vim.fn.getcwd())
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local root = vim.fn.getcwd()
+vim.opt.rtp:prepend(root)
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
 vim.o.termguicolors, vim.o.lines, vim.o.columns = true, 40, 100
 require("hellion.markdown").highlights()

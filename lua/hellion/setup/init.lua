@@ -46,8 +46,9 @@ function M.start(root)
   if vim.env.HELLION_GALLERY then M.gallery = require("hellion.gallery").start() return end
   local open = asked()
   open.root = root
-  local own = vim.fs.joinpath(vim.fs.dirname(root), "hellion-daemon/target/release/helliond")
-  open.daemon = { vim.env.HELLION_DAEMON or vim.uv.fs_stat(own) and own or "helliond" }
+  local installed = vim.fs.joinpath(root, "bin/helliond")
+  local built = vim.fs.joinpath(root, "daemon/target/release/helliond")
+  open.daemon = { vim.env.HELLION_DAEMON or (vim.uv.fs_stat(installed) and installed) or (vim.uv.fs_stat(built) and built) or "helliond" }
   open.env = { HELLION_PROVIDERS = vim.env.HELLION_PROVIDERS or providers(root, require("hellion.daemon.link").home()) }
   vim.api.nvim_create_autocmd("VimLeavePre", { callback = function()
     if M.app then pcall(function() M.app:save() end) end

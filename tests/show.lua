@@ -1,7 +1,7 @@
 -- A real conversation on the engine, in your own nvim:   tests/show.sh [TRANSCRIPT.jsonl]
 -- <CR> opens and closes what is under the cursor, p plays the last turn again, m the next way to move, q quits.
 local root = vim.fs.dirname(vim.fs.dirname(vim.uv.fs_realpath(debug.getinfo(1, "S").source:sub(2))))
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 for name in pairs(package.loaded) do if name:find("^hellion") then package.loaded[name] = nil end end
 package.path = table.concat({ root .. "/lua/?.lua", root .. "/lua/?/init.lua", engine .. "/lua/?.lua", engine .. "/lua/?/init.lua", package.path }, ";")
 vim.opt.rtp:prepend(root)

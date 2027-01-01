@@ -1,2 +1,6 @@
 __pycache__/
 *.py[cod]
+daemon/target/
+*.rec
+.DS_Store
+BUILD

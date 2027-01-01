@@ -2,7 +2,7 @@
 -- nvim --clean --headless -l tests/screen.lua tests/moves.lua 90 40     [WHICH=old|new]
 local root = vim.fn.getcwd()
 vim.opt.rtp:prepend(root)
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
 local api = vim.api
 vim.o.termguicolors, vim.o.laststatus = true, 0

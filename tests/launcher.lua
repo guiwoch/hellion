@@ -1,7 +1,7 @@
 -- The list of sessions, drawn by today's and by the engine: every cell compared (but titles in wide characters that are cut: today's are cut too late); then what one does in it.
 -- nvim --clean --headless -l tests/screen.lua tests/launcher.lua 100 60
 local root = vim.fn.getcwd()
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 vim.opt.rtp:prepend(root)
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
 vim.o.termguicolors, vim.o.laststatus, vim.o.swapfile = true, 2, false
@@ -54,7 +54,7 @@ local opened
 local old = shots(function() require("hellion.sessions").open({ root = root, cwd = here, current_sid = "a1", on_open = function() end, on_close = function() end }) end)
 vim.cmd("enew")
 require("engine").motion.on = false
-local fake = vim.fs.dirname(root) .. "/hellion-daemon/target/release/helliond"
+local fake = root .. "/daemon/target/release/helliond"
 local launcher = require("hellion.launcher")
 local l
 local new = shots(function() l = launcher.open({ root = root, folder = here, current = "a1", daemon = { vim.env.DAEMON or fake }, env = { HELLION_LINGER_MS = "300" }, on_open = function(x) opened = x end, on_close = function() opened = "closed" end }) end)

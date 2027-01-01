@@ -1,7 +1,7 @@
 -- Hellion as one starts it, on a terminal of its own: nothing of one's own nvim in it, its keys, its looks.
 -- nvim --clean --headless -l tests/setup.lua
 local root = vim.fn.getcwd()
-local daemon = vim.env.DAEMON or vim.fs.dirname(root) .. "/hellion-daemon/target/release/helliond"
+local daemon = vim.env.DAEMON or (root .. "/daemon/target/release/helliond")
 if vim.fn.executable(daemon) == 0 then print("skip  no daemon to start it with") os.exit(0) end
 local home = vim.fn.tempname()
 vim.fn.mkdir(home .. "/store", "p")
@@ -10,7 +10,7 @@ local sock = home .. "/nvim"
 local env = { TERM = "xterm-256color", COLORTERM = "truecolor", NVIM_LISTEN_ADDRESS = sock, NVIM = "", TMUX = "", HERDR_ENV = "", HELLION_HOME = home, HELLION_DAEMON = daemon,
   HELLION_PROVIDERS = home .. "/providers.json", AGENT_STORE = home .. "/store", HELLION_LINGER_MS = "300",
   HELLION_SESSIONS_STATE = home .. "/state.json", HELLION_CLAUDE_DIRS = home .. "/none", HELLION_NO_AGY = "1" }
-local job = vim.fn.jobstart({ root .. "/hellion-next", home }, { pty = true, width = 100, height = 40, env = env })
+local job = vim.fn.jobstart({ root .. "/bin/hellion", home }, { pty = true, width = 100, height = 40, env = env })
 local ch
 vim.wait(5000, function() local ok, c = pcall(vim.fn.sockconnect, "pipe", sock, { rpc = true }) ch = ok and c > 0 and c or nil return ch ~= nil end, 20)
 assert(ch, "it doesn't start")

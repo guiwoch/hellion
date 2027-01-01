@@ -1,6 +1,7 @@
 -- What the ui decides, without a window.   nvim --clean --headless -l tests/parts.lua
-vim.opt.rtp:prepend(vim.fn.getcwd())
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local root = vim.fn.getcwd()
+vim.opt.rtp:prepend(root)
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
 local ask, passing, acts = require("hellion.ui.ask"), require("hellion.ui.passing"), require("hellion.ui.acts")
 local function eq(got, want, what) if not vim.deep_equal(got, want) then error(what .. "\n  got  " .. vim.inspect(got) .. "\n  want " .. vim.inspect(want), 2) end end

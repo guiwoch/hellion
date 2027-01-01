@@ -1,6 +1,6 @@
 -- A whole session's screen in an nvim of its own, with keys as one presses them.
 local root = vim.fn.getcwd()
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 local nvim = vim.fn.jobstart({ "nvim", "--clean", "--embed", "--headless", "-n" }, { rpc = true })
 local function lua(code, ...) return vim.fn.rpcrequest(nvim, "nvim_exec_lua", code, { ... }) end
 local function press(k) vim.fn.rpcrequest(nvim, "nvim_input", k) vim.wait(60) end

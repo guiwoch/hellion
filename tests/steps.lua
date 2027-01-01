@@ -1,7 +1,8 @@
 -- A conversation that grows, folds and changes in small steps must end, at every stop, on the same rows as one
 -- drawn at once.   nvim --clean --headless -l tests/steps.lua [SEED]
-vim.opt.rtp:prepend(vim.fn.getcwd())
-local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
+local root = vim.fn.getcwd()
+vim.opt.rtp:prepend(root)
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
 local talk, sync, passing, E = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing"), require("engine")
 require("hellion.ui.motion").setup("snappy")

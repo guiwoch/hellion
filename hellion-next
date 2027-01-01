@@ -1,18 +1,4 @@
 #!/bin/sh
-# Hellion on its own nvim, its engine and its daemon.
-#   hellion-next [FOLDER]              the list of sessions: a new one, or one there has been
-#   hellion-next PROVIDER [FOLDER]     a new session at once (claude, agy, codex)
-#   hellion-next SESSION               one there is already, by its id or the beginning of it
-#   hellion-next --gallery             every state and movement, without an agent
+# Compatibility shim forwarding to bin/hellion.
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-HELLION_PROVIDER= HELLION_FOLDER=$PWD HELLION_SESSION=
-case "$1" in
-  -h|--help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
-  --gallery) export HELLION_GALLERY=1 ;;
-  '') ;;
-  claude|agy|codex|fake) HELLION_PROVIDER=$1; HELLION_FOLDER=${2:-$PWD} ;;
-  *) if [ -d "$1" ]; then HELLION_FOLDER=$1; else HELLION_SESSION=$1; fi ;;
-esac
-HELLION_FOLDER=$(cd "$HELLION_FOLDER" && pwd) || exit 2
-export HELLION_PROVIDER HELLION_FOLDER HELLION_SESSION
-exec nvim --clean -n -u "$here/nvim/init.lua"
+exec "$here/bin/hellion" "$@"

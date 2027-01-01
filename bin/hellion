@@ -1,0 +1,35 @@
+#!/bin/sh
+# Hellion on its own nvim, its engine, and its daemon.
+#   hellion [FOLDER]              the list of sessions: a new one, or one there has been
+#   hellion PROVIDER [FOLDER]     a new session at once (claude, agy, codex)
+#   hellion SESSION               one there is already, by its id or the beginning of it
+#   hellion --gallery             every state and movement, without an agent
+#   hellion --version             print version and exit
+bin_dir=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+root=$(cd "$bin_dir/.." && pwd)
+HELLION_PROVIDER= HELLION_FOLDER=$PWD HELLION_SESSION=
+case "$1" in
+  -h|--help) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
+  -V|--version)
+    if [ -f "$root/BUILD" ]; then
+      ver=$(cat "$root/BUILD")
+    elif [ -f "$root/VERSION" ]; then
+      ver=$(tr -d '[:space:]' < "$root/VERSION")
+      if command -v git >/dev/null 2>&1 && git -C "$root" rev-parse --short=7 HEAD >/dev/null 2>&1; then
+        sha=$(git -C "$root" rev-parse --short=7 HEAD)
+        tag=$(git -C "$root" describe --tags --exact-match 2>/dev/null || true)
+        [ "$tag" = "v$ver" ] || ver="$ver+$sha"
+      fi
+    else
+      ver="unknown"
+    fi
+    printf 'hellion v%s\n' "$ver"
+    exit 0 ;;
+  --gallery) export HELLION_GALLERY=1 ;;
+  '') ;;
+  claude|agy|codex|fake) HELLION_PROVIDER=$1; HELLION_FOLDER=${2:-$PWD} ;;
+  *) if [ -d "$1" ]; then HELLION_FOLDER=$1; else HELLION_SESSION=$1; fi ;;
+esac
+HELLION_FOLDER=$(cd "$HELLION_FOLDER" && pwd) || exit 2
+export HELLION_PROVIDER HELLION_FOLDER HELLION_SESSION
+exec nvim --clean -n -u "$root/nvim/init.lua"

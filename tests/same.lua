@@ -13,7 +13,8 @@
 --   the same in a shell's command and output: short here
 local root = vim.fn.getcwd()
 vim.opt.rtp:prepend(root)
-package.path = (vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine") .. "/lua/?.lua;" .. (vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine") .. "/lua/?/init.lua;" .. package.path
+local engine = vim.env.HELLION_ENGINE or (root .. "/engine")
+package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
 local api, fn = vim.api, vim.fn
 vim.o.termguicolors, vim.o.laststatus = true, 0
 require("hellion.markdown").highlights()
