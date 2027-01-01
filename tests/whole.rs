@@ -248,6 +248,25 @@ fn another_model_keeps_the_effort_one_chose() {
 }
 
 #[test]
+fn one_from_elsewhere_goes_on_here_as_who_it_was() {
+    let d = daemon("adopt", "60000");
+    std::fs::write(d.dir.join("store/old"), "[\"user\", \"hi\"]\n[\"agent\", \"there\"]\n").unwrap();
+    let mut a = d.client();
+    let x = json!({ "provider": "fake", "folder": "/", "agent_session": "old", "title": "Of old", "env": { "WHO": "me", "HOME": null } });
+    let id = a.ask("session.new", x.clone()).unwrap()["session"].as_str().unwrap().to_string();
+    a.join(&id, None);
+    a.until("idle");
+    assert_eq!((a.told().len(), a.get("session", "title")), (2, json!("Of old")));
+    assert_eq!(d.client().ask("session.new", x).unwrap()["session"], id.as_str(), "not twice");
+    a.ask("session.close", json!({})).unwrap();
+    a.ask("session.open", json!({})).unwrap();
+    a.until("idle");
+    a.say("env WHO ; env HOME");
+    a.done();
+    assert!(a.told().last().unwrap().contains("meNone"), "{:?}", a.told());
+}
+
+#[test]
 fn one_of_it_for_a_user_and_it_ends_alone() {
     let mut d = daemon("alone", "300");
     let second = Command::new(env!("CARGO_BIN_EXE_helliond")).env("HELLION_HOME", &d.dir).status().unwrap();

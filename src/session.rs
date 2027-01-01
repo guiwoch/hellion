@@ -47,6 +47,11 @@ impl Session {
         if s.book.store.get("session").is_some() && s.state() != "off" && s.state() != "failed" { s.over(None) }
         s
     }
+    /// It is one the agent has already: that is loaded instead of a new one.
+    pub fn adopt(&mut self, theirs: &str, title: &Value) {
+        self.theirs = theirs.into();
+        self.tell(json!({ "agent_session": theirs, "title": title }));
+    }
     pub fn get(&self, field: &str) -> &Value { self.book.store.field("session", field) }
     pub fn state(&self) -> &str { self.get("state").as_str().unwrap_or("off") }
     pub fn busy_beside(&self) -> bool { self.book.store.each("task").any(|(_, t)| t["state"] == "running") }

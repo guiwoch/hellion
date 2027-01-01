@@ -183,11 +183,14 @@ impl Hub {
     fn new_session(&mut self, x: &Map<String, Value>) -> Result<Value, String> {
         let provider = x["provider"].as_str().unwrap();
         if self.providers[provider].is_null() { return Err(format!("there is no provider {provider:?}")) }
+        let theirs = x.get("agent_session").and_then(Value::as_str).filter(|t| !t.is_empty());
+        if let Some((id, _)) = self.listed.iter().find(|(_, f)| theirs.is_some() && f.get("provider") == Some(&x["provider"]) && f.get("agent_session").and_then(Value::as_str) == theirs) { return Ok(json!({ "session": id })) }
         let folder = Path::new(x["folder"].as_str().unwrap()).canonicalize().map_err(|e| format!("{}: {e}", x["folder"]))?;
         let mut id = format!("{:x}", now());
         while self.listed.contains_key(&id) { id.push('a') }
         let mut s = Session::new(Store::open(&self.file(&id)).map_err(|e| e.to_string())?);
         s.book.set("session", "session", json!({ "provider": provider, "folder": folder, "state": "off", "used": now() }));
+        if let Some(t) = theirs { s.adopt(t, x.get("title").unwrap_or(&Value::Null)) }
         self.listed.insert(id.clone(), facts_of(&s));
         self.open.insert(id.clone(), Open { s, agent: None, seen: HashSet::new(), quiet: now(), unsaved: true });
         self.start(&id, x.get("env").and_then(Value::as_object))?;
@@ -197,9 +200,11 @@ impl Hub {
     fn start(&mut self, id: &str, env: Option<&Map<String, Value>>) -> Result<Value, String> {
         self.runs += 1;
         let o = self.open.get_mut(id).unwrap();
+        if let Some(env) = env { o.s.book.set("session", "session", json!({ "env": env })) }
+        let env = o.s.get("env").as_object().cloned();
         let text = |f: &str| o.s.get(f).as_str().unwrap_or("").to_string();
         let command: Vec<String> = self.providers[text("provider")]["command"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-        match Agent::start(id, self.runs, &command, &text("folder"), env, self.events.clone()) {
+        match Agent::start(id, self.runs, &command, &text("folder"), env.as_ref(), self.events.clone()) {
             Ok(a) => { o.agent = Some(a); o.s.start(); Ok(json!({ "session": id })) }
             Err(e) => { o.s.over(Some(e.clone())); Err(e) }
         }

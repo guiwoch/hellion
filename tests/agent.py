@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A small agent for the tests. What a prompt says is what it does, word by word:
-say X | think X | call NAME | ask | allow | wait | die | fail | shell. It remembers what was said, for session/load."""
+say X | think X | call NAME | ask | env NAME | allow | wait | die | fail | shell. It remembers what was said, for session/load."""
 import json, os, sys
 store = os.environ["AGENT_STORE"]
 lines = iter(sys.stdin.readline, "")
@@ -26,6 +26,7 @@ def turn(m):
         if do == "say":
             for piece in x.split(" "): text("agent_message_chunk", piece + " ")
             keep("agent", x + " ")
+        elif do == "env": text("agent_message_chunk", str(os.environ.get(x)))
         elif do == "think": text("agent_thought_chunk", x)
         elif do == "call":
             up("tool_call", toolCallId="c1", title=x, kind="read", rawInput={"path": "/x"}, _meta={"claudeCode": {"toolName": x}})

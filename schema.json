@@ -2,7 +2,7 @@
   "version": 0,
   "things": {
     "session": {
-      "provider": "who runs the agent", "folder": "where it works", "title": "its name", "agent_session": "the agent's own id of it",
+      "provider": "who runs the agent", "folder": "where it works", "title": "its name", "agent_session": "the agent's own id of it", "env": "{ name: value, or null to leave it out }: what its agent is started with besides",
       "state": "off | starting | idle | working | waiting | failed", "since": "ms: when this work began", "took": "ms: how long the last work was",
       "ended": "done | interrupted | failed: the last work", "error": "why it failed", "used": "ms: when last used",
       "context": "{ used, size } in tokens", "limits": "the plan's, as the provider says", "tokens": "written in this turn",
@@ -31,8 +31,8 @@
   },
   "actions": {
     "sessions": { "about": "All sessions, newest first", "takes": {} },
-    "session.new": { "about": "Begin a session", "takes": { "provider": "text", "folder": "text", "env?": "object" } },
-    "session.open": { "about": "Start the agent of a session again", "takes": { "session": "text", "env?": "object" }, "when": ["off", "failed"] },
+    "session.new": { "about": "Begin a session; with agent_session, go on with one the agent has from elsewhere (the one here, if it is known already)", "takes": { "provider": "text", "folder": "text", "env?": "object", "agent_session?": "text", "title?": "text" } },
+    "session.open": { "about": "Start the agent of a session again; without env, as it was last", "takes": { "session": "text", "env?": "object" }, "when": ["off", "failed"] },
     "session.close": { "about": "End its agent; the session stays", "takes": { "session": "text" } },
     "session.rename": { "about": "Give it another name", "takes": { "session": "text", "title": "text" } },
     "session.forget": { "about": "Delete what is kept of it here", "takes": { "session": "text" }, "when": ["off", "failed"], "confirm": true },
