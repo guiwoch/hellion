@@ -67,7 +67,7 @@ function C.guides(n)
   return out
 end
 
-local OWN = { set = true, append = true, remove = true, under = true, before = true }
+local OWN = { how = true, set = true, append = true, remove = true, under = true, before = true }
 
 local function place(self, n, c)
   local kids, at = n.parent.kids, nil
@@ -147,6 +147,7 @@ end
 function C:apply(changes)
   local refused = {}
   for _, c in ipairs(changes) do
+    self.how = c.how -- (in what way it is to be seen, for who listens)
     local why
     if c.append then
       if type(c.text) ~= "string" then why = "no text" else why = append(self, c) end
@@ -156,6 +157,7 @@ function C:apply(changes)
     end
     if why then refused[#refused + 1] = { change = c, why = why } end
   end
+  self.how = nil
   return refused
 end
 

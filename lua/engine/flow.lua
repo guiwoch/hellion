@@ -1,6 +1,7 @@
 -- One content at one width, as rows. Keeps what is laid out, knows which row belongs to
 -- which node, and turns what happened into splices: { first, last, lines, margins } on the rows as
 -- they were (0-based, last not included), in order; margins: cells before each line. Touches no window.
+-- A splice also says with what it happened (act(kind), from outside) and how the rows that leave looked (looks(first, n)).
 -- A node not laid out yet takes no rows; work() gets to it.
 local blocks, content = require("engine.blocks"), require("engine.content")
 local hr, margin = vim.uv.hrtime, blocks.margin
@@ -8,7 +9,7 @@ local F = {}
 F.__index = F
 
 function F.new(c, width)
-  local f = setmetatable({ content = c, width = width, lay = { [c.root] = { n = 0, sum = 0 } }, todo = {}, fresh = {}, splices = {}, recolour = {}, newest_first = true }, F)
+  local f = setmetatable({ content = c, width = width, lay = { [c.root] = { n = 0, sum = 0 } }, todo = {}, acts = setmetatable({}, { __mode = "k" }), fresh = {}, splices = {}, recolour = {}, newest_first = true }, F)
   table.insert(c.listeners, f)
   for _, n in ipairs(c.root.kids) do f:added(n) end
   return f
@@ -77,7 +78,8 @@ local function add(t, line, margin)
   local n = #t.lines + 1
   t.lines[n], t.margins[n] = line == "" and margin > 0 and " " or line, margin
 end
-local function put(self, a, b, t) self.splices[#self.splices + 1] = { a, b, t and t.lines or {}, t and t.margins or {} } end
+local function put(self, a, b, t, act, looks) self.splices[#self.splices + 1] = { a, b, t and t.lines or {}, t and t.margins or {}, act, looks } end
+local function act(self, kind) return self.act and self.act(kind) end
 
 local function forget(self, n)
   self.lay[n] = nil
@@ -91,6 +93,7 @@ local function lay_out(self, n)
 end
 
 local function gather(self, n, t, till)
+  self.acts[n] = nil
   local L = lay_out(self, n)
   self.lay[n] = L
   L.sum = L.n + L.above
@@ -105,12 +108,12 @@ local function gather(self, n, t, till)
         L.sum = L.sum + self.lay[k].sum
       end
     end
-    if late then for i = #n.kids, late, -1 do self.todo[#self.todo + 1] = n.kids[i] end end
+    if late then for i = #n.kids, late, -1 do self.todo[#self.todo + 1], self.acts[n.kids[i]] = n.kids[i], t.act end end
   end
 end
 
 -- rows from i on were `was` (up to `old`), laid out as O; write only what differs
-local function redo(self, n, i, old, was, O)
+local function redo(self, n, i, old, was, O, how, looks)
   local L = self.lay[n]
   local now, a, x, y = L.text, i, old, L.n
   local function same(j, k) return was[j] == now[k] and margin(O, j) == margin(L, k) end
@@ -121,7 +124,7 @@ local function redo(self, n, i, old, was, O)
   if a <= x or a <= y then
     local t = rows()
     for k = a, y do add(t, now[k], margin(L, k)) end
-    put(self, base + a - 1, base + x, t)
+    put(self, base + a - 1, base + x, t, how, looks and vim.list_slice(looks, a, x))
   end
   if i <= L.n then self.recolour[#self.recolour + 1] = { n, i } end
   return a
@@ -129,7 +132,8 @@ end
 
 local function relay(self, n)
   local L = self.lay[n]
-  local new = lay_out(self, n)
+  local new, how = lay_out(self, n), act(self, "change")
+  local looks = how and self.looks(self:first(n), L.n)
   if new.above ~= L.above or new.above > 0 and new.indent ~= L.indent then
     local at, t = self:row(n), rows()
     for _ = 1, new.above do add(t, "", new.indent) end
@@ -137,20 +141,21 @@ local function relay(self, n)
     grow(self, n, new.above - L.above)
   end
   new.sum, self.lay[n] = L.sum, new
-  redo(self, n, 1, L.n, L.text, L)
-  if self.on_relay then self.on_relay(n) end
+  redo(self, n, 1, L.n, L.text, L, how, looks)
+  if self.on_relay then self.on_relay(n, L) end
 end
 
 -- what content tells ---------------------------------------------------------------
 
-function F:added(n) self.fresh[#self.fresh + 1] = n end
+function F:added(n) self.fresh[#self.fresh + 1], self.acts[n] = n, act(self, "rows") end
 
 function F:removing(n)
   local L = self.lay[n]
   if not L then return end
-  local at = self:row(n)
+  local at, how = self:row(n), act(self, "rows")
+  local looks = how and self.looks(at, L.sum)
   grow(self, n.parent, -L.sum)
-  if L.sum > 0 then put(self, at, at + L.sum) end
+  if L.sum > 0 then put(self, at, at + L.sum, nil, how, looks) end
   forget(self, n)
 end
 
@@ -179,15 +184,17 @@ function F:changed(n) if self.lay[n] then relay(self, n) end end
 function F:folded(n)
   local L = self.lay[n]
   if not L then return end
+  local how = act(self, "rows")
   if n.open then
-    for i = #n.kids, 1, -1 do self.todo[#self.todo + 1] = n.kids[i] end
+    for i = #n.kids, 1, -1 do self.todo[#self.todo + 1], self.acts[n.kids[i]] = n.kids[i], how end
     return
   end
   local own = L.n + L.above
   local at, gone = self:row(n) + own, L.sum - own
   if gone > 0 then
+    local looks = how and self.looks(at, gone)
     grow(self, n, -gone)
-    put(self, at, at + gone)
+    put(self, at, at + gone, nil, how, looks)
     for _, k in ipairs(n.kids) do if self.lay[k] then forget(self, k) end end
   end
 end
@@ -211,9 +218,10 @@ function F:work(ns)
       if L.w ~= self.width then relay(self, n) till = math.min(till, from + ns / 3) end
     elseif P and n.parent.open then
       local at, t = self:row(n), rows()
+      t.act = self.acts[n]
       gather(self, n, t, till)
       grow(self, n.parent, self.lay[n].sum)
-      if #t.lines > 0 then put(self, at, at, t) end
+      if #t.lines > 0 then put(self, at, at, t, t.act) end
     end
   until #todo == 0 or hr() > till
   return #todo == 0

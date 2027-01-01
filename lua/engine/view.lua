@@ -1,6 +1,7 @@
 -- One window on a content: where it looks and what stays still. Reads the window, never writes it.
-local flow, painter, tinting, input = require("engine.flow"), require("engine.painter"), require("engine.tinting"), require("engine.input")
+local flow, gate, painter, tinting, input = require("engine.flow"), require("engine.gate"), require("engine.painter"), require("engine.tinting"), require("engine.input")
 local api = vim.api
+local BEAT = require("engine.motion").BEAT
 local V = {}
 V.__index = V
 
@@ -19,39 +20,83 @@ function V.new(content, opts)
   for k, x in pairs(LOOK) do api.nvim_set_option_value(k, x, { win = win, scope = "local" }) end
   v.flow = flow.new(content, width(win))
   v.flow.newest_first = v.follow
+  v.gate, v.now = gate.new(), 0
+  v.flow.act = function(kind) return v.gate:act(content.how, kind) end
+  v.flow.looks = function(a, n)
+    local out, high = {}, v.gate.high
+    v:rows(a, a + math.min(n, high), 0, function(i, x) out[i + 1] = x end)
+    for i = 1, math.min(n, high) do out[i] = out[i] or {} end
+    return out
+  end
   v.tinting = tinting.new(v.flow)
   v.flow.on_grew = function(...) v.tinting:grew(...) end
-  v.flow.on_relay = function(n) v.tinting:forget(n) end
+  v.flow.on_relay = function(n, was)
+    v.tinting:forget(n)
+    if type(content.how) == "table" then v.tinting:flash(n, was, content.how.change) end
+  end
   v.input = input.new(v.buf, function() return v:node() end, opts)
   return v
 end
 
 function V:alive() return api.nvim_win_is_valid(self.win) and api.nvim_win_get_buf(self.win) == self.buf end
 function V:close() self.flow:close() self.painter:close() end
-function V:node() return (self.flow:at(api.nvim_win_get_cursor(self.win)[1] - 1)) end
+function V:node() return (self.flow:at(self.gate:to_flow(api.nvim_win_get_cursor(self.win)[1] - 1))) end
+function V:total() return self.flow:total() + self.gate:extra() end
 
--- what rows a to b-1 look like, as plain data for the painter
-function V:look(a, b)
-  local out, guides = {}, {}
+-- fn(row, look) for n rows of the flow from a on, the first being row `at`
+function V:rows(a, b, at, fn)
+  local guides = {}
   self.flow:each(a, b, function(n, i, r)
     if guides[n] == nil then guides[n] = self.content.guides(n) or false end
     local L = self.flow:laid(n)
-    out[r] = { spans = L.spans[i], over = L.over[i], tints = self.tinting:spans(n, i), guides = guides[n] or nil }
+    fn(at + r - a, { spans = L.spans[i], over = tinting.beaten(L.over[i], self.now) or L.over[i], tints = self.tinting:spans(n, i),
+      guides = guides[n] or nil, len = #(L.text[i] or "") })
   end)
+end
+
+-- what the window's rows a to b-1 look like, as plain data for the painter
+function V:look(a, b)
+  local out = {}
+  self.gate:each(a, b, function(f, n, w, R, k)
+    self:rows(f, f + n, w, function(r, x)
+      if R then
+        local i = k + r - w
+        x = tinting.faded(x, R.edge and i == R.shown and R.shown < R.n and R.edge or R.level)
+        if R.tail and R.looks[i] then x = tinting.faded(x, R.tail, R.looks[i].len) end
+        if R.tint and i == 1 then x.tints = { 0, -1, R.tint } end
+      end
+      out[r] = x
+    end)
+  end, function(x, w, R, i) out[w] = tinting.faded(x, R.edge and i == R.ghost and R.ghost < #R.looks and R.edge or R.level) end)
   return out
+end
+
+-- what on screen beats, as one value: another one means it looks different now
+function V:beats(a, b)
+  local rows, now = {}, {}
+  self.gate:each(a, b, function(f, n, w)
+    self.flow:each(f, f + n, function(x, i, r)
+      local over = self.flow:laid(x).over[i]
+      local o = tinting.beaten(over, self.now)
+      if o then rows[#rows + 1] = { w + r - f, w + r - f + 1 } now[#now + 1] = table.concat(o, "\0") end
+    end)
+  end, function() end)
+  return rows, now
 end
 
 -- before anything changes: what is being looked at --------------------------------
 
-function V:hold()
+function V:hold(now)
+  self.now, self.tinting.now = now, now
+  self.gate:begin(now, api.nvim_win_get_height(self.win))
   local cur = api.nvim_win_get_cursor(self.win)
-  local total = self.flow:total()
+  local total = self:total()
   self.at_end = self.follow and (cur[1] >= total and not self.goal or self.goal and self.goal.at == "end")
   if self.at_end then self.goal = nil end
   self.flow.newest_first = self.at_end
   local top = vim.fn.getwininfo(self.win)[1].topline
   local function spot(row)
-    local n, i = self.flow:at(row)
+    local n, i = self.flow:at(self.gate:to_flow(row))
     local L = n and self.flow:laid(n)
     return n and { n = n, i = i, from_end = L.n - i, parents = V.parents(n) }
   end
@@ -65,13 +110,13 @@ local function find(self, s)
   if not s then return nil end
   for _, n in ipairs(s.parents) do
     local L = not n.gone and self.flow:laid(n)
-    if L then return self.flow:first(n) + (n == s.n and math.min(s.i, L.n) or 1) end
+    if L then return self.gate:to_window(self.flow:first(n) + (n == s.n and math.min(s.i, L.n) or 1) - 1) + 1 end
   end
 end
 
 -- after: where the window should look
 function V:settle(frame)
-  local h, total = api.nvim_win_get_height(self.win), math.max(1, self.flow:total())
+  local h, total = api.nvim_win_get_height(self.win), math.max(1, self:total())
   local k = self.kept
   local g = self.goal
   if g then
@@ -79,7 +124,7 @@ function V:settle(frame)
     local L = n and self.flow:laid(n)
     if L then
       self.goal = nil
-      frame.line = math.min(total, self.flow:first(n) + 1)
+      frame.line = math.min(total, self.gate:to_window(self.flow:first(n)) + 1)
       frame.top = g.at == "centre" and frame.line - math.floor(h / 2) or g.at == "bottom" and frame.line - h + 1 or frame.line
       frame.top, frame.col, frame.jump = math.max(1, frame.top), 0, true
       return
@@ -105,14 +150,15 @@ function V:aim(id, at) self.goal = { id = id, at = at } end
 function V:resized()
   local w = width(self.win)
   if w == self.flow.width then return end
-  local top = vim.fn.getwininfo(self.win)[1].topline - 1
+  local top = self.gate:to_flow(vim.fn.getwininfo(self.win)[1].topline - 1)
+  self.gate:feed((self.flow:take()))
+  self.gate:finish()
   self.flow:resize(w, top, top + api.nvim_win_get_height(self.win))
 end
 
 -- One frame: what the window should be, as plain data, then painted.
--- Returns it, is quiet work left, is anything moving.
+-- Returns it, is quiet work left, and when something moves: in how many ms it wants the next one.
 function V:frame(now, budget)
-  self.tinting.now = now
   self:resized()
   local done = self.flow:work(budget)
   local splices, changed = self.flow:take()
@@ -124,10 +170,18 @@ function V:frame(now, budget)
       recolour[#recolour + 1] = { base + r[2] - 1, base + L.n }
     end
   end
-  local frame = { splices = splices, recolour = recolour }
+  self.gate:feed(splices)
+  local out, redraw, passing = self.gate:tick(now)
+  for _, r in ipairs(recolour) do redraw[#redraw + 1] = { self.gate:to_window(r[1]), self.gate:to_window(r[2] - 1) + 1 } end
+  local frame = { splices = out, recolour = redraw }
   self:settle(frame)
+  local a, b = frame.top - 1, frame.top - 1 + api.nvim_win_get_height(self.win)
+  if passing then self:look(a, b) end -- (makes the shades it needs: no time for that while nvim draws)
+  local rows, beat = self:beats(a, b)
+  if not vim.deep_equal(beat, self.beat) then vim.list_extend(redraw, rows) end
+  self.beat = beat
   self.painter:paint(frame)
-  return frame, not done, moving
+  return frame, not done, (moving or passing) and 0 or #beat > 0 and BEAT or nil
 end
 
 return V

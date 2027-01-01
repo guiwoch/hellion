@@ -43,11 +43,31 @@ for i = 10, 160, 5 do
   o[#o + 1] = time({ { set = id, open = true } }) rest()
 end
 say("close an old block", 8, x) say("open an old block", 8, o)
+local m = {}
+for i = 10, 160, 10 do
+  local id = "t" .. i .. "/w"
+  d:reveal(v, id, "centre") rest()
+  for _, open in ipairs({ false, true }) do
+    d:apply({ { set = id, open = open } }, "roll")
+    vim.list_extend(m, rest())
+  end
+end
+say("a block rolling open and shut, per frame", 8, m)
+m = {}
+for i = 1, 5 do
+  d:apply({ { set = "t160/w", hidden = i % 2 == 1 } }, "swap")
+  vim.list_extend(m, rest())
+end
+say("a swap, per frame", 8, m)
 local big = { { set = "big", kind = "line", text = "big", open = false } }
 for i = 1, 300 do big[#big + 1] = { set = "big" .. i, under = "big", kind = "diff", text = T.diff(r, 20) } end
 time(big) rest()
 say("open a block of 6000 rows", 8, { (time({ { set = "big", open = true } })) })
 rest()
+for _, open in ipairs({ false, true }) do
+  d:apply({ { set = "big", open = open } }, "roll")
+  say(open and "  rolling open, per frame" or "  rolling shut, per frame", 8, rest())
+end
 vim.cmd("vsplit | wincmd p")
 local z, q = {}, {}
 for i, w in ipairs({ 100, 60, 120, 80, 40, 90 }) do

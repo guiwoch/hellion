@@ -2,7 +2,8 @@
 --   function(data, text, width, indent) -> rows, spans, over, lead      laid out whole
 --   { new = f(width, indent, data, styles), feed = f(state, text) }   grows; a state has text, spans, over, n
 -- rows: strings: what gets copied. spans[i]: { from, to, highlight, … } in bytes, 0-based, or nil.
--- over[i]: { column, text, highlight, … }, drawn over the row and beyond its end, never copied.
+-- over[i]: { column, text, highlight, … }, drawn over the row and beyond its end, never copied. For a highlight,
+-- { beat, argument, rest = highlight }: as time has it (motion.beats).
 -- A row's margin is not in it: no cursor gets there. It is `indent` cells wide, and lead[i] more when given; what is
 -- seen in it is drawn by `over`, whose columns count from the window's edge.
 local W, R = require("engine.wrap"), require("engine.row")
@@ -30,6 +31,8 @@ end
 -- One row. data:
 --   parts   { { text, highlight, cut = true, fill = true, least = n } }, or text with hl. The part with `cut` gives
 --           way when it is tight (and goes when fewer than `least` cells are left); `fill` repeats to the edge
+--           `beat` = { name, argument }: that part is drawn by time (motion.beats)
+--   after   { text, highlight, beat }: drawn after the row, no part of it
 --   right   text, or parts, at the right edge; the first to leave when it is tight
 --   band    { highlight, from }: behind the row from byte `from` to the edge
 --   margin  cells left free at the right
@@ -48,12 +51,17 @@ B.kinds.line = function(data, text, width, indent)
     local s = p[1]:gsub("\n", " ")
     if p.cut then s = room >= (p.least or 1) and B.fit(s, room) or "" elseif p.fill then s = s:rep(math.max(3, room)) end
     if s ~= "" then
+      if p.beat then over = vim.list_extend(over or {}, { indent + W.width(row), s, { p.beat[1], p.beat[2], rest = p[2] } }) end
       vim.list_extend(spans, { #row, #row + #s, p[2] })
       row = row .. s
     end
   end
   if data.band then spans[2] = #row end
-  over = R.edge(indent + W.width(row), edge, data.band and data.band[1], right)
+  local a = data.after
+  if a and indent + W.width(row) + W.width(a[1]) <= edge then
+    over = vim.list_extend(over or {}, { indent + W.width(row), a[1], a.beat and { a.beat[1], a.beat[2], rest = a[2] } or a[2] })
+  end
+  over = R.edge(indent + W.width(row), edge, data.band and data.band[1], right, over)
   return { row }, { spans }, over and { over }
 end
 

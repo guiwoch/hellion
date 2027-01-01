@@ -165,6 +165,70 @@ T.done({
     all(d) frame(d, 500)
     T.eq({ fn.screenstring(1, 38), fn.screenattr(1, 5) }, { "r", plain })
   end },
+  { "a block rolls open and shut: the rows one after the other, nothing above moves, one can turn back halfway", function()
+    local d, v = doc({}, session(4)) all(d)
+    local row = v.flow:row(d.content.nodes["t2/w"]) + 2
+    api.nvim_win_set_cursor(v.win, { row, 0 }) vim.cmd("normal! zz") vim.cmd.redraw()
+    local before, rows = vim.list_slice(screen(v), 1, 15), {}
+    local function go(open) d:apply({ { set = "t2/w", open = open } }, "roll") end
+    local function still() T.eq(vim.list_slice(screen(v), 1, 15), before) T.eq(api.nvim_win_get_cursor(v.win)[1], row) end
+    local full, shut
+    all(d) go(false) all(d) still() shut = v:total() go(true) all(d) still() full = v:total() same(v)
+    go(false)
+    for i = 1, 6 do frame(d, 16) rows[i] = v:total() still() end
+    for i = 2, 6 do assert(rows[i] < rows[i - 1] and rows[i] > shut, vim.inspect(rows)) end
+    go(true) frame(d, 1) assert(v:total() >= rows[6]) frame(d) assert(v:total() > rows[6] and v:total() < full, "no way back") still()
+    all(d) T.eq(v:total(), full) same(v)
+  end },
+  { "a swap: the old darkens where it is, then the new brightens; the height changes once, while all is dark", function()
+    local d, v = doc({}, { { set = "h", kind = "line", text = "head" }, { set = "a", under = "h", kind = "markdown", text = "old one\n\nold two" }, { set = "z", kind = "line", text = "after" } })
+    all(d)
+    local plain, page = colour(2, 1), api.nvim_get_hl(0, { name = "Normal" }).bg
+    d:apply({ { set = "a", hidden = true }, { set = "b", under = "h", kind = "markdown", text = "new" } }, "swap")
+    local seen, last = {}, nil
+    for _ = 1, 45 do
+      frame(d)
+      local s, c = screen(v), colour(2, 1)
+      if s[2] ~= last then seen[#seen + 1] = s[2] last = s[2] end
+      T.eq(s[1], "head")
+      if s[2] == "old one" then T.eq(s[5], "after") else T.eq(s[3], "after") end
+      if s[2] == "new" and #seen == 2 and not seen.c then seen.c = c assert(c ~= plain, "bright at once") end
+    end
+    seen.c = nil
+    T.eq(seen, { "old one", "new" })
+    T.eq({ colour(2, 1), page == nil }, { plain, page == nil })
+    all(d) same(v)
+  end },
+  { "following, the end stays in view at every moment of a move", function()
+    local d, v = doc({ follow = true }, session(6)) all(d)
+    for _, how in ipairs({ "roll", "swap", "join", "come" }) do
+      for _, c in ipairs({ { set = "t6/w", hidden = true }, { set = "t6/w", hidden = false }, { set = "n" .. how, kind = "code", text = "1\n2\n3" } }) do
+        d:apply({ c }, how)
+        for _ = 1, 50 do frame(d) T.eq(top(v) + 29, v:total(), how) end
+        same(v)
+      end
+    end
+  end },
+  { "what changes its colour shows it once; what beats does so until it is gone; with motion off all stands", function()
+    local m = require("engine.motion")
+    m.tints.done = { ms = 200, at = function() return "Search" end }
+    m.beats.dot = { at = function(now) return now % 200 < 100 and "EngineAdded" or "EngineRemoved" end }
+    m.beats.clock = { always = true, at = function(now, _, from) return nil, math.floor((now - from) / 1000) .. "s" end }
+    local function line(hl, beat) return { set = "a", kind = "line", parts = { { "x", hl, beat = beat }, { " name", "EngineText" } }, right = { { "  ", { "clock", clock, rest = "EngineFaint" } } } } end
+    local d, v = doc({}, { line("EngineFaint", { "dot" }) })
+    frame(d) local a, b = fn.screenattr(1, 1), {}
+    for _ = 1, 20 do frame(d) b[fn.screenattr(1, 1)] = true end
+    T.eq(vim.tbl_count(b), 2) assert(b[a])
+    frame(d, 2000) T.eq(screen(v)[1]:sub(-2), "2s")
+    d:apply({ vim.tbl_extend("force", line("EngineAdded"), { how = { change = "done" }, right = vim.NIL }) }) frame(d)
+    local lit, rest = fn.screenattr(1, 1), fn.screenattr(1, 4)
+    all(d) assert(fn.screenattr(1, 1) ~= lit and fn.screenattr(1, 4) == rest, "no flash")
+    m.on = false
+    d:apply({ line("EngineFaint", { "dot" }), { set = "b", kind = "line", text = "b" } }, "come") frame(d)
+    T.eq(screen(v)[2], "b") a = fn.screenattr(1, 1)
+    frame(d, 100) T.eq(fn.screenattr(1, 1), a)
+    m.on, m.tints.done, m.beats.dot, m.beats.clock = true, nil, nil, nil
+  end },
   { "keys: told by node, the closest one that knows the key; others do what they always do", function()
     local got = {}
     local d, v = doc({ keys = { q = "close" }, on = function(e) got[#got + 1] = e.action .. " " .. tostring(e.node) end }, session(1, true)) all(d)
@@ -196,17 +260,18 @@ T.done({
       local r, state = T.rng(seed + 100), {}
       local d, v = doc({ follow = seed % 2 == 0 })
       for step = 1, 40 do
-        if v.flow:total() > 0 and r(3) == 1 then
-          api.nvim_win_set_cursor(v.win, { r(v.flow:total()), 0 }) vim.cmd("normal! " .. ({ "zt", "zz", "zb" })[r(3)]) vim.cmd.redraw()
+        if v:total() > 0 and r(3) == 1 then
+          api.nvim_win_set_cursor(v.win, { r(v:total()), 0 }) vim.cmd("normal! " .. ({ "zt", "zz", "zb" })[r(3)]) vim.cmd.redraw()
         end
-        local follow = v.follow and fn.line(".") >= v.flow:total()
-        local n, i = v.flow:at(top(v) - 1)
+        local follow = v.follow and fn.line(".") >= v:total()
+        local n, i = v.flow:at(v.gate:to_flow(top(v) - 1))
         local ch, what = T.change(r, d.content, state)
-        d:apply(ch) frame(d)
+        d:apply(ch, seed > 5 and ({ "roll", "swap", "join", "come" })[r(5)] or nil) frame(d)
+        if seed > 5 and r(2) == 1 then for _ = 1, 40 do frame(d) end end
         local L = n and not n.gone and v.flow:laid(n)
-        if follow then T.eq(top(v), math.max(1, v.flow:total() - 29), ("seed %d step %d kind %d: end"):format(seed, step, what))
+        if follow then T.eq(top(v), math.max(1, v:total() - 29), ("seed %d step %d kind %d: end"):format(seed, step, what))
         elseif L and i >= 1 and i <= L.n then
-          local m, k = v.flow:at(top(v) - 1)
+          local m, k = v.flow:at(v.gate:to_flow(top(v) - 1))
           T.eq({ m.id, k }, { n.id, i }, ("seed %d step %d kind %d: moved"):format(seed, step, what))
         end
       end

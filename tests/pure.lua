@@ -169,4 +169,99 @@ T.done({
       end
     end
   end },
+  { "moves: whatever comes and goes in whatever way, also halfway through another: each frame is whole, and the end is as if nothing moved", function()
+    local gate, NAMES = require("engine.gate"), { "roll", "swap", "come", "join", { change = "turn", rows = "roll" }, { change = "turn" } }
+    local moved = 0
+    for seed = 1, 30 do
+      local r, state, c = T.rng(seed + 500), {}, content.new()
+      local f, g = flow.new(c, 50), gate.new()
+      f.act = function(kind) return g:act(c.how, kind) end
+      f.looks = function(_, n) local t = {} for i = 1, math.min(n, g.high) do t[i] = { len = 1 } end return t end
+      local model, clean, now = {}, {}, 1000
+      local function frame(ms)
+        now = now + ms
+        g:begin(now, 30)
+      end
+      local function rest()
+        f:work(r(4) == 1 and 20000 or ALL)
+        local s = f:take()
+        for _, x in ipairs(s) do
+          local after = vim.list_slice(clean, x[2] + 1)
+          for i = #clean, x[1] + 1, -1 do clean[i] = nil end
+          vim.list_extend(clean, x[3]) vim.list_extend(clean, after)
+        end
+        g:feed(s)
+        local out, _, moving = g:tick(now)
+        if moving then moved = moved + 1 end
+        for _, x in ipairs(out) do
+          assert(x[1] >= 0 and x[2] >= x[1] and x[2] <= #model, ("splice %d-%d of %d"):format(x[1], x[2], #model))
+          assert(#x[3] == #x[4], "a margin for each row")
+          local after = vim.list_slice(model, x[2] + 1)
+          for i = #model, x[1] + 1, -1 do model[i] = nil end
+          vim.list_extend(model, x[3]) vim.list_extend(model, after)
+        end
+        T.eq(#model, f:total() + g:extra(), "seed " .. seed .. ": how many rows")
+        local seen = 0
+        g:each(0, #model, function(a, n, w)
+          for i = 0, n - 1 do if model[w + i + 1] ~= clean[a + i + 1] then error(("seed %d: row %d is %q, not %q"):format(seed, w + i, tostring(model[w + i + 1]), tostring(clean[a + i + 1]))) end end
+          for i = 0, n - 1 do assert(g:to_flow(w + i) == a + i and g:to_window(a + i) == w + i, "there and back") end
+          seen = seen + n
+        end, function(x, w) assert(x and model[w + 1]) seen = seen + 1 end)
+        T.eq(seen, #model, "seed " .. seed .. ": rows seen")
+        return moving
+      end
+      for _ = 1, 60 do
+        frame(r(90))
+        for _ = 1, r(3) do
+          local ch = T.change(r, c, state)
+          local how = r(5) > 1 and NAMES[r(#NAMES)] or nil
+          for _, x in ipairs(ch) do x.how = how end
+          c:apply(ch)
+        end
+        c:release(function(_, s) return #s end)
+        rest()
+      end
+      for _ = 1, 200 do frame(50) rest() end
+      frame(50) assert(not rest(), "never ends")
+      while not f:work(ALL) do end
+      local want = whole(c, f)
+      for i = 1, math.max(#model, #want) do if model[i] ~= want[i] then error(("seed %d, row %d of %d and %d: %q, not %q"):format(seed, i, #model, #want, tostring(model[i]), tostring(want[i]))) end end
+    end
+    assert(moved > 600, "hardly anything moved: " .. moved)
+  end },
+  { "a roll: as many rows as time has it, from the first; turned around it goes on from there", function()
+    local gate = require("engine.gate")
+    local g = gate.new()
+    local function f(now, s) g:begin(now, 50) if s then g:feed(s(g:act("roll", "rows"))) end local _, _, m = g:tick(now) local R = g.regions[1] return R and R.shown, R and R.ghost, m end
+    local ten, no, looks = {}, {}, {}
+    for i = 1, 10 do ten[i], no[i], looks[i] = "r" .. i, 0, { len = 2 } end
+    local a = f(0, function(act) return { { 3, 3, ten, no, act } } end)
+    local b = f(50) local c = f(100)
+    assert(a > 0 and a < b and b < c and c <= 10, ("%s %s %s"):format(a, b, c))
+    local _, d = f(110, function(act) return { { 3, 13, {}, {}, act, looks } } end)
+    assert(d <= c and d > 0, "it jumps")
+    local _, e = f(150) assert(e < d)
+    local back = f(160, function(act) return { { 3, 3, ten, no, act } } end)
+    assert(back >= e and back < 10)
+    T.eq({ f(400) }, { nil, nil, false })
+    T.eq(g:extra(), 0)
+  end },
+  { "what comes one by one: each later than the one before, none too late, the newest makes the others whole", function()
+    local gate, move = require("engine.gate"), motion.moves.come
+    local g = gate.new()
+    g:begin(0, 50)
+    local s = {}
+    for i = 1, 8 do s[i] = { i - 1, i - 1, { "r" }, { 0 }, g:act("come", "rows") } end
+    g:feed(s)
+    local seen, last = {}, 0
+    for now = 0, 700, 5 do
+      g:tick(now)
+      local n, fading, from = 8 + g:extra(), 0, nil
+      for _, R in ipairs(g.regions) do if R.shown > 0 and R.level < 1 and R.from ~= from then fading, from = fading + 1, R.from end end
+      assert(fading <= 1, "two at once")
+      if n > last then seen[#seen + 1] = now last = n end
+    end
+    T.eq(vim.list_slice(seen, 1, 5), { 0, 75, 150, 225, 300 })
+    assert(seen[#seen] <= move.wait and last == 8 and #g.regions == 0, vim.inspect(seen))
+  end },
 })

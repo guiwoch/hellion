@@ -13,13 +13,18 @@ local all = setmetatable({}, { __mode = "k" }) -- docs with views
 local group = vim.api.nvim_create_augroup("engine", {})
 
 function E.new()
-  return setmetatable({ content = content.new(), views = {}, queue = {}, now = scheduler.now() }, D)
+  return setmetatable({ content = content.new(), views = {}, queue = {}, paced = setmetatable({}, { __mode = "k" }), now = scheduler.now() }, D)
 end
 
 function D:wake() if not self.manual then scheduler.wake(self) end end
 
-function D:apply(changes)
-  for _, c in ipairs(changes) do self.queue[#self.queue + 1] = c end
+-- how: in what way rows that come and go do so (a name from motion.moves, or { rows = name, change = name }; see README),
+-- for all changes that don't say it themselves
+function D:apply(changes, how)
+  for _, c in ipairs(changes) do
+    if how and c.how == nil then c = vim.tbl_extend("force", c, { how = how }) end
+    self.queue[#self.queue + 1] = c
+  end
   self:wake()
 end
 
@@ -39,7 +44,7 @@ function D:to_end(v) v:aim(nil, "end") self:wake() end
 
 function D:text(id) local n = self.content.nodes[id] return n and content.text(n) end
 
--- One frame. now: ms. Returns: is quiet work left, is anything moving.
+-- One frame. now: ms. Returns: is quiet work left; when something moves, in how many ms it wants the next one.
 function D:frame(now)
   local t = scheduler.now()
   for i = #self.views, 1, -1 do
@@ -49,23 +54,30 @@ function D:frame(now)
   self.now = now
   local c, q = self.content, self.queue
   self.queue = {}
-  for _, v in ipairs(self.views) do v:hold() end
+  for _, v in ipairs(self.views) do v:hold(now) end
   local refused = c:apply(q)
   for _, x in ipairs(q) do
     if x.keys then for _, v in ipairs(self.views) do v.input:learn(x.keys) end end
   end
   c:release(function(n, text)
     local pace = motion.paces[n.data.pace]
-    return pace and #self.views > 0 and pace(text, math.max(1, dt)) or #text
+    if not pace or n.hidden or #self.views == 0 or not motion.on then return #text end
+    local p = self.paced[n] or { at = now - dt, size = 0 }
+    self.paced[n] = p
+    if #text > p.size then p.grew = now end
+    local k = pace(text, math.max(1, math.min(100, now - p.at)), { live = n.data.live, still = now - p.grew })
+    if k > 0 then p.at = now end
+    p.size = #text - k
+    return k
   end)
-  local quiet, moving, rows = false, next(c.waiting) ~= nil, 0
+  local quiet, moving, rows = false, next(c.waiting) and 0 or nil, 0
   for _, v in ipairs(self.views) do
     local f, more, moves = v:frame(now, E.BUDGET * 1e6)
     v.last_frame = f
     for _, s in ipairs(f.splices) do rows = rows + #s[3] end
-    quiet, moving = quiet or more, moving or moves
+    quiet, moving = quiet or more, moves and math.min(moves, moving or moves) or moving
   end
-  report("engine", "frame", { changes = #q, rows = rows, ms = math.floor((scheduler.now() - t) * 100) / 100, quiet = quiet, moving = moving })
+  report("engine", "frame", { changes = #q, rows = rows, ms = math.floor((scheduler.now() - t) * 100) / 100, quiet = quiet, moving = moving ~= nil })
   for _, r in ipairs(refused) do
     report("engine", "refused", { change = r.change, why = r.why })
     self.refused = self.refused or {}

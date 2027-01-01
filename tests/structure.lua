@@ -3,9 +3,9 @@ local T = dofile(vim.fs.dirname(arg[0]) .. "/lib.lua")
 local MAY = {
   wrap = {}, row = { "wrap" }, inline = {}, code = {}, markdown = { "wrap", "row", "inline", "code" }, blocks = { "wrap", "row", "markdown", "inline", "code" },
   content = {}, flow = { "blocks", "content" },
-  motion = {}, tinting = { "motion" }, theme = { "motion" },
+  motion = {}, gate = { "motion" }, tinting = { "motion", "theme" }, theme = { "motion" },
   painter = {}, input = {}, report = {}, scheduler = {},
-  view = { "flow", "painter", "tinting", "input" },
+  view = { "flow", "gate", "motion", "painter", "tinting", "input" },
   init = { "content", "motion", "scheduler", "report", "view", "theme", "blocks" },
 }
 -- what each may ask of nvim; nothing listed: only text width and plain helpers
