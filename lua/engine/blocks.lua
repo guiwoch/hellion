@@ -31,7 +31,7 @@ function B.fit(s, room)
 end
 
 -- One row. data:
---   parts   { { text, highlight, cut = true, fill = true, least = n } }, or text with hl. The part with `cut` gives
+--   parts   { { text, highlight (or none), cut = true, fill = true, least = n } }, or text with hl. The part with `cut` gives
 --           way when it is tight (and goes when fewer than `least` cells are left); `fill` repeats to the edge
 --           `beat` = { name, argument }: that part is drawn by time (motion.beats)
 --   light   true: nothing of it is text: the cursor finds an empty row, and nothing is copied
@@ -56,7 +56,7 @@ B.kinds.line = function(data, text, width, indent)
     if s ~= "" then
       if data.light then over = vim.list_extend(over or {}, { indent + W.width(row), s, p.beat and { p.beat[1], p.beat[2], rest = p[2] } or p[2] })
       elseif p.beat then over = vim.list_extend(over or {}, { indent + W.width(row), s, { p.beat[1], p.beat[2], rest = p[2] } }) end
-      vim.list_extend(spans, { #row, #row + #s, p[2] })
+      if p[2] then vim.list_extend(spans, { #row, #row + #s, p[2] }) end
       row = row .. s
     end
   end
