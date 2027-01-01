@@ -7,6 +7,10 @@ on:
 
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        nvim: ["v0.12.7", "stable"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,11 +23,11 @@ jobs:
         with:
           workspaces: daemon
 
-      - name: Install Neovim
+      - name: Install Neovim (${{ matrix.nvim }})
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: stable
+          version: ${{ matrix.nvim }}
 
       - name: Run full check suite
         run: ./scripts/check.sh
