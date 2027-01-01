@@ -1,0 +1,57 @@
+{
+  "version": 0,
+  "things": {
+    "session": {
+      "provider": "who runs the agent", "folder": "where it works", "title": "its name", "agent_session": "the agent's own id of it", "env": "{ name: value, or null to leave it out }: what its agent is started with besides",
+      "state": "off | starting | idle | working | waiting | failed", "since": "ms: when this work began", "took": "ms: how long the last work was",
+      "ended": "done | interrupted | failed: the last work", "error": "why it failed", "used": "ms: when last used",
+      "context": "{ used, size } in tokens", "limits": "the plan's, as the provider says", "tokens": "written in this turn",
+      "options": "[{ id, name, what, value, choices: [{ value, name, about }] }]: model, mode, effort and what else the agent offers",
+      "commands": "[{ name, about, takes }]", "can": "{ ability: true | why not }", "draft": "what is being written to it"
+    },
+    "entry": {
+      "kind": "message | text | thought | tool | compaction | notice", "at": "ms: when", "task": "the task it belongs to, if not the conversation's own",
+      "parts": "message: [{ text } | { paste } | { image: file }]", "state": "message: queued | sent; tool: running | done | failed; compaction: running | done",
+      "joined": "message, notice: it came while the agent worked", "cursor": "message: the agent can go back to before it",
+      "text": "text, thought, compaction, notice", "live": "more of it is coming",
+      "call": "tool: the agent's id of it", "name": "tool", "title": "tool", "what": "tool: read | edit | execute | …", "input": "tool: as the agent gave it",
+      "output": "tool", "diffs": "tool: [{ path, old, new }]", "where": "tool: [{ path, line }]", "changed": "tool: [{ path, old, new, line }]: what a shell command changed on disk, as seen", "overlap": "tool: another command ran meanwhile, so some of it may be that one's",
+      "own": "message, tool: a command one ran oneself", "untold": "tool: the agent hears of it with the next message", "runs": "tool: the task it started",
+      "trigger": "compaction: auto | manual", "before": "compaction: tokens", "after": "compaction: tokens", "took": "compaction: ms"
+    },
+    "question": {
+      "at": "ms: when", "entry": "the entry it is about", "permission": "may the agent do this?", "title": "what it is about",
+      "questions": "[{ header, question, many, own, choices: [{ name, about }] }]", "state": "waiting | answered | dismissed",
+      "answers": "[{ chosen: [number, from 0], own: text }], one for each question"
+    },
+    "task": {
+      "kind": "agent | shell | turn", "title": "what it does", "state": "running | done | failed | stopped", "started": "ms", "ended": "ms",
+      "now": "what it is at", "tools": "how many calls so far", "tokens": "how many so far", "call": "the tool call that began it",
+      "file": "where its output goes", "can_stop": "", "end": "how it ended, in words"
+    }
+  },
+  "actions": {
+    "schema": { "about": "What exists and what can be asked", "takes": {} },
+    "join": { "about": "Follow the session list, or one session from its last known number", "takes": { "session?": "text", "from?": "number", "epoch?": "text" } },
+    "leave": { "about": "Stop following the session list, or one session", "takes": { "session?": "text" } },
+    "daemon.stop": { "about": "Stop the daemon", "takes": {} },
+    "sessions": { "about": "All sessions, newest first", "takes": {} },
+    "session.new": { "about": "Begin a session; with agent_session, go on with one the agent has from elsewhere (the one here, if it is known already)", "takes": { "provider": "text", "folder": "text", "env?": "object", "agent_session?": "text", "title?": "text" } },
+    "session.open": { "about": "Start the agent of a session again; without env, as it was last", "takes": { "session": "text", "env?": "object" }, "when": ["off", "failed"] },
+    "session.close": { "about": "End its agent; the session stays", "takes": { "session": "text" } },
+    "session.rename": { "about": "Give it another name", "takes": { "session": "text", "title": "text" } },
+    "session.forget": { "about": "Delete what is kept of it here", "takes": { "session": "text" }, "when": ["off", "failed"], "confirm": true },
+    "session.set": { "about": "Change an option: model, mode, effort, …", "takes": { "session": "text", "option": "text", "value": "any" }, "when": ["idle", "working", "waiting"] },
+    "draft.save": { "about": "Keep what is being written", "takes": { "session": "text", "draft": "any" } },
+    "message.send": { "about": "Say something to the agent", "takes": { "session": "text", "parts": "list" }, "when": ["starting", "idle", "working", "waiting"] },
+    "message.take_back": { "about": "Take back a message that still waits", "takes": { "session": "text", "entry": "text" } },
+    "turn.stop": { "about": "Interrupt the agent", "takes": { "session": "text" }, "when": ["working", "waiting"] },
+    "turn.background": { "about": "Let running calls go on beside the conversation", "takes": { "session": "text" }, "when": ["working"], "ability": "background" },
+    "rewind.plan": { "about": "What going back to before a message would do: { how: cut | anew | none, why, unseen: files may have changed unnoticed, files: [{ path, do: restore | delete | skip, why, yours: changed since by another hand }] }", "takes": { "session": "text", "entry": "text" }, "when": ["idle"] },
+    "rewind.do": { "about": "Go back to before a message: the conversation, the files, or both. The message comes back as the draft", "takes": { "session": "text", "entry": "text", "conversation?": "bool", "files?": "bool" }, "when": ["idle"], "confirm": true },
+    "shell.run": { "about": "Run a command oneself, where the session works; the agent hears of it with the next message", "takes": { "session": "text", "command": "text" }, "when": ["idle", "working", "waiting"] },
+    "question.answer": { "about": "Answer a question or an approval", "takes": { "session": "text", "question": "text", "answers": "list" } },
+    "question.dismiss": { "about": "Leave it unanswered", "takes": { "session": "text", "question": "text" } },
+    "task.stop": { "about": "End a task", "takes": { "session": "text", "task": "text" }, "ability": "tasks" }
+  }
+}
