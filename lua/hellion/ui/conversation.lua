@@ -26,15 +26,15 @@ local item = {}
 local function images(it, s) return it.images and some(#it.images, "image") .. " · <leader>ap · " .. s or s end
 
 function item.user(it, add, s)
-  add(it.id, { kind = "hellion.message", turn = "roll", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
+  add(it.id, { kind = "hellion.message", turn = "roll", stop = it.kind ~= "pending" and "message" or nil, indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
     right = (s.closed[it.id] and "folded · " or "") .. images(it, it.ts .. " ") })
 end
 function item.queued(it, add, s)
-  add(it.id, { kind = "hellion.message", turn = "roll", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
+  add(it.id, { kind = "hellion.message", turn = "roll", stop = it.kind ~= "pending" and "message" or nil, indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
     right = images(it, (s.closed[it.id] and "folded · " or "") .. "sent while working · " .. it.ts .. " ") })
 end
 function item.pending(it, add)
-  add(it.id, { kind = "hellion.message", turn = "roll", indent = IN, text = it.text, bar = "HellionQueuedBar", base = "HellionQueued", right = images(it, "queued ") })
+  add(it.id, { kind = "hellion.message", turn = "roll", stop = it.kind ~= "pending" and "message" or nil, indent = IN, text = it.text, bar = "HellionQueuedBar", base = "HellionQueued", right = images(it, "queued ") })
 end
 
 function item.text(it, add)
@@ -101,7 +101,7 @@ function item.tool(it, add, s)
     put(("  +%d"):format(it.add or 0), "HellionDiffAddCount")
     put((" -%d"):format(it.rm or 0), "HellionDiffDelCount")
   end
-  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = s.open[it.id] or false, guide = look.BODY, call = true, running = not out or nil })
+  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = s.open[it.id] or false, guide = look.BODY, call = true, stop = "call", running = not out or nil })
   local function under(name, x) x.under, x.indent = it.id, 4 add(it.id .. "/" .. name, x) end
   if it.diff then
     if it.via_overlap then under("note", { kind = "line", text = "another command ran at the same time; some of this may be its", hl = "HellionDim" }) end

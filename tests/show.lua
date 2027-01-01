@@ -7,61 +7,42 @@ package.path = table.concat({ root .. "/lua/?.lua", root .. "/lua/?/init.lua", e
 vim.opt.rtp:prepend(root)
 vim.loader.enable(false)
 require("hellion.markdown").highlights()
-local talk, sync, passing, moves = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing"), require("hellion.ui.motion")
+local moves = require("hellion.ui.motion")
 moves.setup("snappy")
 local all = dofile(root .. "/tests/transcript.lua")(vim.env.TRANSCRIPT, 1e6, true)
-local s = { items = all, open = {}, closed = {}, label = "claude", model = { name = "Opus", effort = "high" }, cwd = vim.fn.getcwd() }
 
 vim.cmd("enew")
 for k, v in pairs({ wrap = false, spell = false, list = false, foldenable = false, signcolumn = "no", colorcolumn = "", cursorline = true }) do vim.wo[k] = v end
-local doc, before, view = require("engine").new(), {}, nil
-local function draw(act)
-  local after = vim.deepcopy(talk.describe(s))
-  local changes = sync(before, after)
-  doc:apply(act == "at once" and changes or passing(changes, before, after, act))
-  before = after
-end
-
-local playing, way = nil, 1
+local w, playing
 local function play()
   if playing then return end
   local from = #all
   while from > 1 and all[from].kind ~= "user" do from = from - 1 end
-  s.items = vim.list_slice(all, 1, from)
-  s.working = true
-  draw("at once") doc:to_end(view)
+  local items = vim.list_slice(all, 1, from)
+  w:show({ items = items, working = true }, "at once")
+  w.doc:to_end(w.view)
   local i, at, cur = from + 1, 1, nil
   playing = vim.uv.new_timer()
   playing:start(600, 50, vim.schedule_wrap(function()
     if not playing then return end
     local it = all[i]
-    if not it then playing:close() playing, s.working = nil, nil draw() return end
+    if not it then playing:close() playing = nil return w:show({ working = false }) end
     if it.kind == "text" or it.kind == "thought" then
-      if not cur then cur = vim.tbl_extend("force", it, { text = "", live = true }) s.items[#s.items + 1] = cur end
-      local e = math.min(#it.text, at + 12)
-      e = it.text:find("%s", e) or #it.text
-      cur.text, at = it.text:sub(1, e), e + 1
-      if e >= #it.text then s.items[#s.items], i, at, cur = it, i + 1, 1, nil end
-    elseif not cur then cur = vim.tbl_extend("force", it, {}) cur.output = nil s.items[#s.items + 1] = cur at = 1
-    else at = at + 1 if at > 8 then s.items[#s.items], i, at, cur = it, i + 1, 1, nil end end
-    draw()
+      if not cur then cur = vim.tbl_extend("force", it, { text = "", live = true }) items[#items + 1] = cur end
+      at = math.min(#it.text, at + 12)
+      while at < #it.text and it.text:byte(at + 1) >= 0x80 and it.text:byte(at + 1) < 0xC0 do at = at + 1 end
+      cur.text = it.text:sub(1, at)
+      if at >= #it.text then items[#items], i, at, cur = it, i + 1, 1, nil end
+    elseif not cur then cur = vim.tbl_extend("force", it, {}) cur.output = nil items[#items + 1] = cur at = 1
+    else at = at + 1 if at > 8 then items[#items], i, at, cur = it, i + 1, 1, nil end end
+    w:show()
   end))
 end
 
-view = doc:view({ follow = true, free = 0.25, keys = { ["<CR>"] = "toggle", p = "play", m = "move", q = "quit" }, on = function(e)
-  if e.action == "quit" then vim.cmd("qa!") elseif e.action == "play" then play()
-  elseif e.action == "move" then
-    way = way % 4 + 1
-    moves.setup(({ "snappy", "expressive", "minimal", "off" })[way])
-    vim.notify(({ "snappy", "expressive", "minimal", "off" })[way])
-  elseif e.node then
-    local id = e.node:gsub("/.*", "")
-    local of = id:match("^i%d+$") and all[tonumber(id:sub(2))]
-    local t = of and of.kind == "user" and s.closed or s.open
-    t[id] = not t[id] or nil
-    draw("toggle")
-  end
-end })
-draw("at once")
-doc:to_end(view)
-require("hellion.blank_rows").setup(view.buf)
+local WAYS, way = { "snappy", "expressive", "minimal", "off" }, 1
+w = require("hellion.ui.window").new({ items = all, label = "claude", model = { name = "Opus", effort = "high" }, cwd = vim.fn.getcwd(),
+  keys = { p = "play", m = "move", q = "quit" }, on = function(what)
+    if what == "quit" then vim.cmd("qa!") elseif what == "play" then play()
+    elseif what == "move" then way = way % #WAYS + 1 moves.setup(WAYS[way]) vim.notify(WAYS[way]) end
+  end })
+view = w.view -- (for tests that look in from outside)

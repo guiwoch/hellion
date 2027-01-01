@@ -1,0 +1,89 @@
+-- A conversation in a window: holds what is seen of it, and its keys. What is said and done comes from outside (w:show),
+-- what one wants of the agent goes outside (opts.on).
+local engine = require("engine")
+local talk, sync, passing = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing")
+local acts, ask, look = require("hellion.ui.acts"), require("hellion.ui.ask"), require("hellion.ui.look")
+local W = {}
+W.__index = W
+
+local KEYS = { ["<CR>"] = "enter", za = "toggle", h = "out", l = "back", zm = "work", zr = "work_open", zM = "turns", zR = "open", zX = "reset",
+  ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy" }
+
+-- opts: win, items, label, model, cwd, working, and more of what conversation.lua describes;
+-- on(what, …): "answer" (item, picks), "write" (item, question), "open" (item: what an agent or a shell did), or a key's own action; keys: more keys
+function W.new(opts)
+  look.highlights()
+  local w = setmetatable({ on = opts.on or function() end, nodes = {} }, W)
+  w.state = { items = opts.items or {}, open = {}, closed = {}, quotes = {}, picks = {}, label = opts.label, model = opts.model, cwd = opts.cwd, working = opts.working }
+  w.doc = engine.new()
+  w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), on = function(e) return w:press(e) end })
+  w:draw("at once")
+  w.doc:to_end(w.view)
+  return w
+end
+
+-- act: "toggle" when somebody opened or closed something, "at once" when nothing is to move
+function W:draw(act)
+  local after = vim.deepcopy(talk.describe(self.state))
+  local changes = sync(self.nodes, after)
+  self.doc:apply(act == "at once" and changes or passing(changes, self.nodes, after, act))
+  self.nodes = after
+end
+
+-- the conversation went on. x: fields of the state that are others now
+function W:show(x, act)
+  for k, v in pairs(x or {}) do self.state[k] = v end
+  self:draw(act)
+end
+
+function W:picked(it, picks, what, at)
+  self.state.picks[it.id] = picks
+  if what == "send" then self.state.sending = it.id end
+  self:draw()
+  if what == "send" then self.on("answer", it, picks)
+  elseif what == "write" then self.on("write", it, at.q)
+  elseif what == "missing" then vim.notify("Pick an answer to each question first") end
+end
+-- your own words for a question
+function W:wrote(it, q, text) self:picked(it, ask.write(it, self.state.picks[it.id], q, text)) end
+
+function W:toggled(id) self:draw("toggle") if id then self.doc:go(self.view, id) end end
+
+local DO = {}
+function DO.toggle(self, e) self:toggled(acts.toggle(self.state, e.node, e.mark)) end
+function DO.choose(self, e)
+  local it = acts.find(self.state, e.node)
+  local picks, what = ask.choose(it, self.state.picks[it.id], e.data.at)
+  self:picked(it, picks, what, e.data.at)
+end
+function DO.enter(self, e)
+  local it = acts.find(self.state, e.node)
+  if it and (it.agent or it.shell) then return self.on("open", it) end
+  DO.toggle(self, e)
+end
+function DO.out(self) return self.doc:out(self.view) end
+function DO.back(self)
+  local shut = self.doc:back(self.view)
+  if not shut then return false end
+  for _, id in ipairs(shut) do self.state.open[id] = true end
+  if #shut > 0 then self:draw("toggle") end
+end
+for _, how in ipairs({ "work", "work_open", "turns", "open", "reset" }) do
+  DO[how] = function(self, e) self:toggled(acts.fold_all(self.state, how, e.node)) end
+end
+for name, x in pairs({ ["next message"] = { 1, "message" }, ["last message"] = { -1, "message" }, ["next call"] = { 1, "call" }, ["last call"] = { -1, "call" } }) do
+  DO[name] = function(self) for _ = 1, vim.v.count1 do self.doc:step(self.view, x[1], x[2]) end end
+end
+function DO.copy(self, e)
+  local text, what = acts.text(self.state, e.node)
+  if not text then return end
+  vim.fn.setreg("+", text)
+  vim.notify(("Copied %s (%d lines)"):format(what, #vim.split(text, "\n")))
+end
+
+function W:press(e)
+  if DO[e.action] then return DO[e.action](self, e) end
+  return self.on(e.action, acts.find(self.state, e.node), e)
+end
+
+return W

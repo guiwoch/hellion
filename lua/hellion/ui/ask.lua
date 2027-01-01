@@ -42,7 +42,7 @@ function M.describe(it, add, s)
   local qs, waiting, picks = it.ask.questions or {}, not it.output, s.picks and s.picks[it.id] or {}
   local said = {}
   for _, q in ipairs(qs) do said[#said + 1] = ((q.header or "") ~= "" and q.header .. ": " or "") .. one_line(q.answer or "…") end
-  add(it.id, { kind = "line", call = true, indent = look.IN, margin = look.BAND, guide = look.BODY, open = waiting or s.open[it.id] or false, parts = {
+  add(it.id, { kind = "line", call = true, stop = "call", indent = look.IN, margin = look.BAND, guide = look.BODY, open = waiting or s.open[it.id] or false, parts = {
     { "⏺", waiting and "HellionHeading" or "HellionToolDone" }, { it.ask.permission and " Approve" or " Ask", "HellionToolName" }, { "  ", "HellionDim" },
     { waiting and (it.ask.title or "waiting for your answer") or table.concat(said, " · "), waiting and "HellionHeading" or "HellionToolHint", cut = true } } })
   local function row(name, parts, x)

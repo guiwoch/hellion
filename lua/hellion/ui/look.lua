@@ -2,6 +2,11 @@
 local blocks = require("engine").blocks
 local M = {}
 
+function M.highlights()
+  vim.api.nvim_set_hl(0, "EngineLit", { link = "HellionTreeFocus" })
+  vim.api.nvim_set_hl(0, "EngineCursor", { link = "HellionTreeCursor" })
+end
+
 -- Text begins 2 cells in and ends 3 before the window's edge; what has a band ends 1 before;
 -- what a call shows, and a thought, end 5 before.
 M.IN, M.TEXT, M.BAND, M.DEEP = 2, 3, 1, 5
@@ -25,12 +30,12 @@ end
 
 -- rows with a bar at their left and a band to the edge
 local function banded(data, width, at, bar)
-  local L = { rows = {}, spans = {}, over = {} }
+  local L = { rows = {}, spans = {}, over = {}, join = {}, marks = {} }
   local edge = width - M.BAND
-  function L.add(s, spans, right)
+  function L.add(s, spans, right, join)
     local n = #L.rows + 1
     if s == "" then s = " " end
-    L.rows[n] = s
+    L.rows[n], L.join[n] = s, join
     L.spans[n] = vim.list_extend({ 0, #s, "HellionUserBand" }, spans or {})
     L.over[n] = blocks.edge(at + blocks.width(s), edge, "HellionUserBand", right and { { right, "HellionUserTime" } }, { at - 2, bar, data.bar })
   end
@@ -51,11 +56,11 @@ blocks.add("hellion.message", function(data, text, width, indent)
       blocks.cut(spans, a, b, off, out)
       local row = ((lead or "") .. t:sub(a + 1, b)):gsub("%s+$", "")
       for from, to in row:gmatch("()%[Image\194\160#%d+%]()") do vim.list_extend(out, { from - 1, to - 1, "HellionImage" }) end
-      L.add(row, out)
+      L.add(row, out, nil, i > 1 and blocks.join(t:sub(p[i - 1] + 1, p[i] - 1), off) or nil)
     end
   end
   local BAR = { "│ ", "HellionQueuedBar" }
-  L.add("", nil, data.right)
+  L.add("", nil, data.right, blocks.NOT)
   local whole = vim.trim(text):match('^<pasted_content id="[^"]*">\n(.*)\n</pasted_content id="[^"]*">$')
   if whole and not whole:find("<pasted_content id=", 1, true) then text = whole end
   local lines, i, pasted, quotes = vim.split(text, "\n", { plain = true }), 1, false, 0
@@ -79,6 +84,7 @@ blocks.add("hellion.message", function(data, text, width, indent)
         quotes = quotes + 1
         local open = data.quotes and data.quotes[quotes]
         local count = #q > 1 and (" · %d lines"):format(#q) or ""
+        local from = #L.rows + 1
         local icon = open and "↴ " or "↪ "
         local head = open and "quote" or cut(q[1], math.max(8, room - 2 - blocks.width(count)))
         L.add(icon .. head .. count, { 0, #icon, "HellionUserQuoteTag", #icon, #icon + #head, open and "HellionUserTime" or "HellionUserQuote",
@@ -87,11 +93,12 @@ blocks.add("hellion.message", function(data, text, width, indent)
           if l == "" then L.add("│", { 0, #"│", "HellionQueuedBar" })
           else local ind = l:match("^%s*") wrapped(l:sub(#ind + 1), "HellionUserQuote", "│ " .. ind, BAR) end
         end
+        for k = from, #L.rows do L.marks[k] = { quote = quotes } end
       end
     else wrapped((vim.trim(s):gsub("%[Image #(%d+)%]", "[Image\194\160#%1]")), data.base) end
   end
-  L.add("")
-  return L.rows, L.spans, L.over
+  L.add("", nil, nil, blocks.NOT)
+  return L.rows, L.spans, L.over, nil, L.join, L.marks
 end)
 
 -- A call's input or output. data: text, lang, hl (one colour for all), most (rows, then "… n more lines")
@@ -101,12 +108,13 @@ blocks.add("hellion.code", function(data, text, width, indent)
   if more > 0 then lines = vim.list_slice(lines, 1, data.most) end
   local hls = data.hl and {} or data.lang == "bash" and M.shell(lines) or blocks.colours(lines, data.lang)
   local avail, rows, spans = math.max(10, width - M.DEEP - indent), {}, {}
-  local lead = {}
+  local lead, join = {}, {}
   for i, s in ipairs(lines) do
     local p = blocks.wrap_code(s, avail, M.FURTHER)
     for k = 1, #p, 2 do
       rows[#rows + 1] = s:sub(p[k] + 1, p[k + 1])
       lead[#rows] = k > 1 and M.FURTHER or 0
+      join[#rows] = k > 1 and blocks.join("") or nil
       spans[#rows] = blocks.cut(data.hl and { 0, #s, data.hl } or hls[i] or {}, p[k], p[k + 1], 0, {})
     end
   end
@@ -115,7 +123,7 @@ blocks.add("hellion.code", function(data, text, width, indent)
     rows[#rows + 1] = s
     spans[#rows] = { 0, #s, "HellionDim" }
   end
-  return rows, spans, nil, lead
+  return rows, spans, nil, lead, join
 end)
 
 -- A shell command's colours, what it writes in a here-document in that one's own language.
@@ -152,7 +160,7 @@ end
 
 -- What a call changed. data: files { { file, hunks = { { old, new, lines } } } }, names (say each file's)
 blocks.add("hellion.diff", function(data, _, width, indent)
-  local rows, spans, over, lead_of = {}, {}, {}, {}
+  local rows, spans, over, lead_of, join = {}, {}, {}, {}, {}
   local avail, edge = math.max(10, width - M.DEEP - indent), width - M.BAND
   local function add(s, sp) rows[#rows + 1] = s spans[#rows] = { 0, #s, sp } end
   for _, f in ipairs(data.files) do
@@ -181,13 +189,14 @@ blocks.add("hellion.diff", function(data, _, width, indent)
           rows[#rows + 1] = first .. s:sub(p[k] + 1, p[k + 1])
           local row = rows[#rows]
           lead_of[#rows] = k > 1 and M.FURTHER or 0
+          join[#rows] = k > 1 and blocks.join("", #first) or nil
           spans[#rows] = blocks.cut(all, p[k], p[k + 1], #first, band and { 0, #row, band } or {})
           over[#rows] = band and blocks.edge(indent + lead_of[#rows] + blocks.width(row), edge, band)
         end
       end
     end
   end
-  return rows, spans, over, lead_of
+  return rows, spans, over, lead_of, join
 end)
 
 return M

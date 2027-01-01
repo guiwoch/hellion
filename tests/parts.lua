@@ -2,7 +2,7 @@
 vim.opt.rtp:prepend(vim.fn.getcwd())
 local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
-local ask, passing = require("hellion.ui.ask"), require("hellion.ui.passing")
+local ask, passing, acts = require("hellion.ui.ask"), require("hellion.ui.passing"), require("hellion.ui.acts")
 local function eq(got, want, what) if not vim.deep_equal(got, want) then error(what .. "\n  got  " .. vim.inspect(got) .. "\n  want " .. vim.inspect(want), 2) end end
 
 local one = { ask = { questions = { { question = "?", options = { { label = "A" }, { label = "B" } } } } } }
@@ -35,4 +35,15 @@ eq(how({ set = "c" }, { { set = "c", running = true } }, { { set = "c" } }), { c
 eq(how({ set = "c", call = true }, {}, { { set = "c", call = true } }), "come", "a call")
 eq(how({ append = "a", text = "x" }, { text }, { text }), "at once", "text has its own pace")
 eq(how({ set = "t", open = true }, { { set = "t", turn = "turn" } }, { { set = "t", turn = "turn" } }, "toggle"), { rows = "roll", change = "turn" }, "opened by hand")
+-- what keys open and close
+local function call(id) return { id = id, kind = "tool", name = "Read", input = { body = "in" }, output = { body = "out" } } end
+local s = { open = {}, closed = {}, quotes = {}, items = { { id = "u", kind = "user", text = "why" }, { id = "n", kind = "text", text = "first" }, call("a"), call("b"), { id = "x", kind = "text", text = "so" }, { id = "v", kind = "user", text = "ok" } } }
+eq({ acts.toggle(s, "a/in"), s.open }, { "a", { a = true } }, "a call, from its inside")
+eq({ acts.toggle(s, "n"), s.open["work:u"] }, { "work:u", true }, "what was said between calls: its block")
+eq({ acts.toggle(s, "x"), s.closed }, { "u", { u = true } }, "the answer: its turn")
+eq({ acts.toggle(s, "u", { quote = 2 }), s.quotes }, { nil, { u = { [2] = true } } }, "a quote in what you said")
+eq({ acts.fold_all(s, "turns", "v"), s.closed }, { "v", { u = true, v = true } }, "only what you said")
+eq({ acts.fold_all(s, "reset", "a"), s.closed, s.open }, { "u", {}, {} }, "as it was")
+eq({ acts.fold_all(s, "work_open", "a"), s.open }, { "work:u", { ["work:u"] = true } }, "every block")
+eq({ acts.text(s, "a") }, { "in\n\nout", "Read" }, "copied: a call") eq({ acts.text(s, "x") }, { "first\n\nso", "answer" }, "copied: the answer")
 print("ok   what is picked, what is sent, what moves how")
