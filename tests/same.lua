@@ -170,6 +170,6 @@ if path then -- a real one: folded and open
 else
   c[3].items = c[3].items or ITEMS
   for _, it in ipairs(c[3].items) do if it.output == false then it.output = nil end end
-  compare(c[1], c[2], c[3])
+  compare(c[1], tonumber(vim.env.WIDE) or c[2], c[3])
 end
 finish(bad == 0 and 0 or 1)

@@ -5,6 +5,7 @@ local M = {}
 -- Text begins 2 cells in and ends 3 before the window's edge; what has a band ends 1 before;
 -- what a call shows, and a thought, end 5 before.
 M.IN, M.TEXT, M.BAND, M.DEEP = 2, 3, 1, 5
+M.FURTHER = 2 -- a line of code that goes on, this much further in
 M.STEP = { "┊", "HellionDim" } -- beside what is in a work block
 M.BODY = { "│", "HellionGuide", 2 } -- beside a call's details
 M.THOUGHT = { "│", "HellionGuide" }
@@ -13,6 +14,7 @@ blocks.styles.hellion = {
   text = "HellionText", bold = "HellionBold", italic = "HellionItalic", bold_italic = "HellionBoldItalic", code = "HellionCode",
   link = "HellionLink", title = "HellionHeading", bullet = "HellionBullet", quote = "HellionQuote", rule = "HellionRule",
   line = "HellionTableSep", block = "HellionCodeBand", lang = "HellionCodeLang",
+  signs = { bullet = "•", quote = "▏ ", rule = "─", column = " │ ", cross = "─┼─" }, further = M.FURTHER,
 }
 local USER = { text = "HellionUser", bold = "HellionBold", italic = "HellionItalic", bold_italic = "HellionBoldItalic", code = "HellionCode", link = "HellionLink" }
 
@@ -30,11 +32,7 @@ local function banded(data, width, at, bar)
     if s == "" then s = " " end
     L.rows[n] = s
     L.spans[n] = vim.list_extend({ 0, #s, "HellionUserBand" }, spans or {})
-    local rw = right and blocks.width(right) or 0
-    local from = at + blocks.width(s)
-    L.over[n] = { at - 2, bar, data.bar }
-    if edge - rw > from then vim.list_extend(L.over[n], { from, (" "):rep(edge - rw - from), "HellionUserBand" }) end
-    if right then vim.list_extend(L.over[n], { edge - rw, right, "HellionUserTime" }) end
+    L.over[n] = blocks.edge(at + blocks.width(s), edge, "HellionUserBand", right and { { right, "HellionUserTime" } }, { at - 2, bar, data.bar })
   end
   return L
 end
@@ -50,10 +48,7 @@ blocks.add("hellion.message", function(data, text, width, indent)
     for i = 1, #p, 2 do
       local a, b, off = p[i] - 1, p[i + 1], #(lead or "")
       local out = lead and { 0, #lead_hl[1], lead_hl[2] } or {}
-      for k = 1, #spans, 3 do
-        local x, y = math.max(spans[k], a), math.min(spans[k + 1], b)
-        if y > x then vim.list_extend(out, { x - a + off, y - a + off, spans[k + 2] }) end
-      end
+      blocks.cut(spans, a, b, off, out)
       local row = ((lead or "") .. t:sub(a + 1, b)):gsub("%s+$", "")
       for from, to in row:gmatch("()%[Image\194\160#%d+%]()") do vim.list_extend(out, { from - 1, to - 1, "HellionImage" }) end
       L.add(row, out)
@@ -99,14 +94,6 @@ blocks.add("hellion.message", function(data, text, width, indent)
   return L.rows, L.spans, L.over
 end)
 
-local function within(spans, a, b, off, out)
-  for k = 1, #spans, 3 do
-    local x, y = math.max(spans[k], a), math.min(spans[k + 1], b)
-    if y > x then vim.list_extend(out, { x - a + off, y - a + off, spans[k + 2] }) end
-  end
-  return out
-end
-
 -- A call's input or output. data: text, lang, hl (one colour for all), most (rows, then "… n more lines")
 blocks.add("hellion.code", function(data, text, width, indent)
   local lines = vim.split(text, "\n", { plain = true })
@@ -116,11 +103,11 @@ blocks.add("hellion.code", function(data, text, width, indent)
   local avail, rows, spans = math.max(10, width - M.DEEP - indent), {}, {}
   local lead = {}
   for i, s in ipairs(lines) do
-    local p = blocks.wrap_code(s, avail)
+    local p = blocks.wrap_code(s, avail, M.FURTHER)
     for k = 1, #p, 2 do
       rows[#rows + 1] = s:sub(p[k] + 1, p[k + 1])
-      lead[#rows] = k > 1 and 2 or 0
-      spans[#rows] = within(data.hl and { 0, #s, data.hl } or hls[i] or {}, p[k], p[k + 1], 0, {})
+      lead[#rows] = k > 1 and M.FURTHER or 0
+      spans[#rows] = blocks.cut(data.hl and { 0, #s, data.hl } or hls[i] or {}, p[k], p[k + 1], 0, {})
     end
   end
   if more > 0 then
@@ -188,31 +175,19 @@ blocks.add("hellion.diff", function(data, _, width, indent)
         local all = { 0, digits, "HellionDim" }
         if band then vim.list_extend(all, { digits + 1, digits + 2, band .. "Sign" }) end
         for k = 1, #(hls[i] or {}), 3 do vim.list_extend(all, { hls[i][k] + #lead, hls[i][k + 1] + #lead, hls[i][k + 2] }) end
-        local p = blocks.wrap_code(s, avail)
+        local p = blocks.wrap_code(s, avail, M.FURTHER)
         for k = 1, #p, 2 do
-          local first = k > 1 and (" "):rep(#lead - 2) or ""
+          local first = k > 1 and (" "):rep(#lead - M.FURTHER) or ""
           rows[#rows + 1] = first .. s:sub(p[k] + 1, p[k + 1])
           local row = rows[#rows]
-          lead_of[#rows] = k > 1 and 2 or 0
-          spans[#rows] = within(all, p[k], p[k + 1], #first, band and { 0, #row, band } or {})
-          local w = indent + lead_of[#rows] + blocks.width(row)
-          if band and edge > w then over[#rows] = { w, (" "):rep(edge - w), band } end
+          lead_of[#rows] = k > 1 and M.FURTHER or 0
+          spans[#rows] = blocks.cut(all, p[k], p[k + 1], #first, band and { 0, #row, band } or {})
+          over[#rows] = band and blocks.edge(indent + lead_of[#rows] + blocks.width(row), edge, band)
         end
       end
     end
   end
   return rows, spans, over, lead_of
-end)
-
--- The top: the logo and what you are talking to. data: label, model, cwd
-blocks.add("hellion.header", function(data, _, width)
-  local rows, spans = {}, {}
-  local facts = { acp_label = data.label, model_label = data.model, cwd = data.cwd }
-  for i, r in ipairs(require("hellion.header").rows(facts, math.max(10, width - M.TEXT), {})) do
-    rows[i], spans[i] = r.text, {}
-    for _, h in ipairs(r.hls) do vim.list_extend(spans[i], { h[1], h[2], h[3] }) end
-  end
-  return rows, spans
 end)
 
 return M

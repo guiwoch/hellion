@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 tmp=$(mktemp -d); pids=
 for c in ${1:-1:140 2:140 3:74 4:100 5:110 6:110 7:110}; do
-  ONLY=${c%:*} nvim --clean --headless -l tests/screen.lua tests/same.lua "${c#*:}" 260 >"$tmp/$c" 2>&1 & pids="$pids $!"
+  ONLY=${c%:*} WIDE=${c#*:} nvim --clean --headless -l tests/screen.lua tests/same.lua "${c#*:}" 260 >"$tmp/$c" 2>&1 & pids="$pids $!"
 done
 bad=0; for p in $pids; do wait "$p" || bad=1; done
 cat "$tmp"/*; rm -r "$tmp"; exit $bad

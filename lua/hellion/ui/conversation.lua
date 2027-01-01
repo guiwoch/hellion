@@ -4,6 +4,7 @@
 -- describe{ items, open = { [id] = true }, closed = { [turn] = true }, quotes = { [id] = { [n] = true } },
 --   label, model, cwd } -> { node, … }, each before what is under it
 local look, turns_of = require("hellion.ui.look"), require("hellion.ui.turns")
+require("hellion.ui.header")
 local M = { PEEK = 3 } -- (how many of the newest calls a folded block shows)
 local IN, TEXT, BAND = look.IN, look.TEXT, look.BAND
 

@@ -1,9 +1,7 @@
 -- The Hellion wordmark, in Braille, and its bands of gold.
-local md = require("hellion.markdown")
-
 local M = {}
 
-local LINES = {
+M.LINES = {
   "   ⣠⣤⣴⣶⣶⠇ ⣤⣶⠂         ⣀⣠⡄ ⣀⣠⡄⢀⣠⡄",
   "    ⢉⣿⣿⠏ ⣰⣿⠏  ⣀⣤⣤⣤⣤  ⣸⣿⡏ ⣸⣿⡏ ⣀⣭⠄  ⣀⣤⣦⣀  ⢀⣀⣤⣤⣤⣤⡄",
   "⣀⣠⣤⣶⣾⣿⣿⣿⣿⣿⡟ ⢠⣾⣟⣉⣩⣿⡟ ⢠⣿⡿ ⢠⣿⡿ ⢠⣿⡟ ⢠⣿⡿⠁⢹⣿⡇ ⣼⣿⠋⠉⣽⣿⠃",
@@ -13,7 +11,7 @@ local LINES = {
 }
 
 M.WIDTH = 0
-for _, line in ipairs(LINES) do M.WIDTH = math.max(M.WIDTH, md.width(line)) end
+for _, line in ipairs(M.LINES) do M.WIDTH = math.max(M.WIDTH, vim.api.nvim_strwidth(line)) end
 
 -- Each row's color, by palette name (the config's `palette` can change them).
 -- A Braille character has one color, so the letters are drawn to change where the
@@ -26,8 +24,8 @@ function M.highlights(C)
 end
 
 function M.rows(pre)
-  local rows = {}
-  for i, line in ipairs(LINES) do
+  local md, rows = require("hellion.markdown"), {}
+  for i, line in ipairs(M.LINES) do
     rows[i] = md.row(line, { { 0, #line, "HellionLogo" .. i } }, { pre = pre })
   end
   return rows
