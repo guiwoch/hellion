@@ -5,11 +5,12 @@
 -- over[i]: { column, text, highlight, … }, drawn over the row and beyond its end, never copied.
 -- A row's margin is not in it: no cursor gets there. It is `indent` cells wide, and lead[i] more when given; what is
 -- seen in it is drawn by `over`, whose columns count from the window's edge.
-local W = require("engine.wrap")
+local W, R = require("engine.wrap"), require("engine.row")
 local B = { kinds = {}, styles = {} } -- (styles: name -> how markdown looks, see markdown.lua)
 B.kinds.markdown = require("engine.markdown")
 
--- for whoever writes a kind
+-- for whoever writes a kind (see wrap.lua and row.lua)
+B.cut, B.edge = R.cut, R.edge
 B.wrap, B.wrap_code, B.width, B.inline, B.colours = W.wrap, W.code, W.width, require("engine.inline").read, require("engine.code")
 
 function B.add(name, kind) B.kinds[name] = kind end
@@ -41,7 +42,7 @@ B.kinds.line = function(data, text, width, indent)
   if rw + 12 > edge - indent then right, rw = nil, 0 end
   local room = edge - indent - (right and rw + 1 or 0)
   for _, p in ipairs(parts) do if not p.cut and not p.fill then room = room - W.width(p[1]) end end
-  local row, spans, over = "", {}, {}
+  local row, spans, over = "", {}, nil
   if data.band then spans = { data.band[2] or 0, 0, data.band[1] } end
   for _, p in ipairs(parts) do
     local s = p[1]:gsub("\n", " ")
@@ -51,17 +52,9 @@ B.kinds.line = function(data, text, width, indent)
       row = row .. s
     end
   end
-  local at = indent + W.width(row)
-  if data.band then
-    spans[2] = #row
-    if edge - rw > at then over = { at, (" "):rep(edge - rw - at), data.band[1] } end
-  end
-  at = edge - rw
-  for _, p in ipairs(right or {}) do
-    vim.list_extend(over, { at, p[1], p[2] })
-    at = at + W.width(p[1])
-  end
-  return { row }, { spans }, #over > 0 and { over } or nil
+  if data.band then spans[2] = #row end
+  over = R.edge(indent + W.width(row), edge, data.band and data.band[1], right)
+  return { row }, { spans }, over and { over }
 end
 
 -- markdown with something at the left of every row: band = { text, highlight }

@@ -4,12 +4,14 @@
 -- A state has text, spans, over, lead by row (see blocks.lua) and n, how many. done: how many
 -- of them are final. The look is data.style, by name (blocks.styles); data.base: the
 -- highlight of plain text; data.live: more is coming.
-local W, inline, colours = require("engine.wrap"), require("engine.inline"), require("engine.code")
+local W, R, inline, colours = require("engine.wrap"), require("engine.row"), require("engine.inline"), require("engine.code")
 local M = {}
 local find, sub, match = string.find, string.sub, string.match
 
 M.plain = { text = "EngineText", bold = "EngineBold", italic = "EngineItalic", bold_italic = "EngineBold", code = "EngineCode", link = "EngineLink",
-  title = "EngineTitle", bullet = "EngineText", quote = "EngineFaint", rule = "EngineFaint", line = "EngineFaint", block = nil, lang = "EngineFaint" }
+  title = "EngineTitle", bullet = "EngineText", quote = "EngineFaint", rule = "EngineFaint", line = "EngineFaint", block = nil, lang = "EngineFaint",
+  -- the signs: of a list, beside a quote, a rule's, between a table's columns and where its lines cross; further: cells a line of code goes in when it goes on
+  signs = { bullet = "-", quote = "| ", rule = "-", column = " | ", cross = "-+-" }, further = 0 }
 
 local function push(L, row, spans, over, lead)
   local n = L.n + 1
@@ -26,7 +28,7 @@ local function wrapped(L, s, first, rest, base, room, bar)
     local off = #lead[1]
     local cut = lead[2] and { off - #lead[1] + (lead[3] or 0), off - 1, lead[2] } or {}
     local a, b = r[i] - 1, r[i + 1]
-    while k <= #spans and spans[k + 1] <= a do k = k + 3 end
+    while k <= #spans and spans[k + 1] <= a do k = k + 3 end -- (a long text has many)
     local j = k
     while j <= #spans and spans[j] < b do
       local n = #cut
@@ -44,29 +46,18 @@ local function want_gap(L) L.gap = L.n > 0 end
 -- one row of a block of code, its band to the right edge, a label at its end
 local function banded(L, s, hl, label)
   local band = L.style.block
-  local spans, over = {}, nil
-  if band and s ~= "" then spans = { 0, #s, band } end
-  if hl then for k = 1, #hl, 3 do vim.list_extend(spans, { hl[k], hl[k + 1], hl[k + 2] }) end end
-  local from, to = L.indent + W.width(s), L.indent + L.room - W.width(label or "")
-  if to > from and band then over = { from, (" "):rep(to - from), band } end
-  if label then over = vim.list_extend(over or {}, { to, label, L.style.lang }) end
-  push(L, s, spans, over)
+  local spans = band and s ~= "" and { 0, #s, band } or {}
+  if hl then vim.list_extend(spans, hl) end
+  push(L, s, spans, R.edge(L.indent + W.width(s), L.indent + L.room, band, label and { { label, L.style.lang } }))
 end
 
 -- a line of code, in as many rows as it needs
 local function code(L, s, hl)
-  local p = W.code(s, L.room)
+  local further = L.style.further or 0
+  local p = W.code(s, L.room, further)
   for i = 1, #p, 2 do
-    local a, b, lead = p[i], p[i + 1], i > 1 and "  " or ""
-    local part
-    if hl and #p > 2 then
-      part = {}
-      for k = 1, #hl, 3 do
-        local x, y = math.max(hl[k], a), math.min(hl[k + 1], b)
-        if y > x then vim.list_extend(part, { x - a + #lead, y - a + #lead, hl[k + 2] }) end
-      end
-    end
-    banded(L, lead .. sub(s, a + 1, b), part or hl)
+    local lead = i > 1 and (" "):rep(further) or ""
+    banded(L, lead .. sub(s, p[i] + 1, p[i + 1]), hl and #p > 2 and R.cut(hl, p[i], p[i + 1], #lead, {}) or hl)
   end
 end
 
@@ -88,6 +79,7 @@ end
 
 -- columns share the room: the narrow ones keep their width, the wide ones wrap
 local function table_rows(L, lines)
+  local signs = L.style.signs
   local grid, cols = {}, 0
   for _, l in ipairs(lines) do
     if not l:gsub("^%s*|", ""):gsub("|%s*$", ""):find("^[%s:|%-]+$") then
@@ -104,7 +96,7 @@ local function table_rows(L, lines)
       nat[c] = math.max(nat[c] or 1, W.width(t))
     end
   end
-  local widths, order, left = {}, {}, L.room - 3 * (cols - 1)
+  local widths, order, left = {}, {}, L.room - W.width(signs.column) * (cols - 1)
   for c = 1, cols do order[c] = c end
   table.sort(order, function(a, b) if nat[a] ~= nat[b] then return nat[a] < nat[b] end return a < b end)
   for i, c in ipairs(order) do
@@ -119,8 +111,8 @@ local function table_rows(L, lines)
     end
   end
   local rule = {}
-  for c = 1, cols do rule[c] = ("─"):rep(widths[c]) end
-  rule = table.concat(rule, "─┼─")
+  for c = 1, cols do rule[c] = signs.rule:rep(widths[c]) end
+  rule = table.concat(rule, signs.cross)
   for r, row in ipairs(grid) do
     local height = 1
     for c = 1, cols do height = math.max(height, #row[c][3] / 2) end
@@ -130,17 +122,12 @@ local function table_rows(L, lines)
         local cell, p = row[c], row[c][3]
         local a, b = p[2 * k - 1], p[2 * k]
         local s = a and sub(cell[1], a, b) or ""
-        if a then
-          for j = 1, #cell[2], 3 do
-            local x, y = math.max(cell[2][j], a - 1), math.min(cell[2][j + 1], b)
-            if y > x then vim.list_extend(spans, { #text + x - a + 1, #text + y - a + 1, cell[2][j + 2] }) end
-          end
-        end
+        if a then R.cut(cell[2], a - 1, b, #text, spans) end
         text = text .. s
         if c < cols then
           text = text .. (" "):rep(widths[c] - W.width(s))
-          vim.list_extend(spans, { #text + 1, #text + 1 + #"│", L.style.line })
-          text = text .. " │ "
+          vim.list_extend(spans, { #text, #text + #signs.column, L.style.line })
+          text = text .. signs.column
         end
       end
       push(L, (text:gsub("%s+$", "")), spans)
@@ -198,7 +185,7 @@ local function line(L, s)
   end
   if find(s, "^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
     close(L) want_gap(L) gap(L)
-    local t = ("─"):rep(L.room)
+    local t = L.style.signs.rule:rep(L.room)
     return push(L, t, { 0, #t, L.style.rule })
   end
   if find(s, "^%s*|") then
@@ -209,14 +196,14 @@ local function line(L, s)
   local quoted = match(s, "^%s*>%s?(.*)$")
   if quoted then
     close(L) gap(L)
-    return wrapped(L, quoted, NONE, NONE, L.style.quote, L.room - 2, "▏ ")
+    return wrapped(L, quoted, NONE, NONE, L.style.quote, L.room - W.width(L.style.signs.quote), L.style.signs.quote)
   end
   local ind, bullet, item = match(s, "^(%s*)([-*+])%s+(.*)$")
   if not ind then ind, bullet, item = match(s, "^(%s*)(%d+[.)])%s+(.*)$") end
   if ind then
     close(L) gap(L)
     local lead = (" "):rep(math.floor(#ind / 2) * 2)
-    local first = lead .. (find(bullet, "^%d") and bullet or "•") .. " "
+    local first = lead .. (find(bullet, "^%d") and bullet or L.style.signs.bullet) .. " "
     return wrapped(L, item, { first, L.style.bullet, #lead }, { (" "):rep(W.width(first)) }, L.base, L.room)
   end
   if L.para then L.para = L.para .. " " .. s else L.para = match(s, "^%s*(.*)$") end

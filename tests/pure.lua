@@ -46,7 +46,7 @@ T.done({
   end },
   { "markdown: the parts", function()
     T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend\n> q\n\n| a | b |\n|--|--|\n| 1 | *2* |\n"),
-      { "one two", "", "three", "• a", "• b", "", "", "x = 1", "", "", "T", "end", "q", "", "a │ b", "──┼──", "1 │ 2" })
+      { "one two", "", "three", "- a", "- b", "", "", "x = 1", "", "", "T", "end", "q", "", "a | b", "--+--", "1 | 2" })
   end },
   { "markdown: a text that ends at the closing mark keeps its last line of code", function()
     for _, mark in ipairs({ "```", "~~~" }) do

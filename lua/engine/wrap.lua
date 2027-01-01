@@ -65,13 +65,13 @@ function M.wrap(s, w)
   return out
 end
 
--- One line of code in rows of at most w cells, those after the first 2 narrower (they are drawn 2 further in):
+-- One line of code in rows of at most w cells, those after the first `further` narrower (they are drawn that much further in):
 -- { from, to, … } in bytes, 0-based. It keeps every space, and breaks at one only when that is far enough along.
-function M.code(s, w)
+function M.code(s, w, further)
   if M.width(s) <= w then return { 0, #s } end
   local out, start = {}, 0
   while start < #s do
-    local room = math.max(1, start == 0 and w or w - 2)
+    local room = math.max(1, start == 0 and w or w - (further or 0))
     local used, pos, space = 0, start, nil
     while pos < #s do
       local b = byte(s, pos + 1)

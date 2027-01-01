@@ -53,7 +53,7 @@ all under it), `pace` (words, letters: let text out evenly), `motion` (`false`: 
 | | |
 |---|---|
 | content | the tree; the only place content lives |
-| blocks, markdown, wrap | a node and a width -> rows |
+| blocks, markdown, row, wrap | a node and a width -> rows |
 | flow | all rows at one width; which row is whose |
 | motion, tinting | what time does to rows |
 | view | where a window looks, what stays still |

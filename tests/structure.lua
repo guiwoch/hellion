@@ -1,7 +1,7 @@
 -- Who may use whom, and who may touch nvim. A new need is a decision: change it here, on purpose.
 local T = dofile(vim.fs.dirname(arg[0]) .. "/lib.lua")
 local MAY = {
-  wrap = {}, inline = {}, code = {}, markdown = { "wrap", "inline", "code" }, blocks = { "wrap", "markdown", "inline", "code" },
+  wrap = {}, row = { "wrap" }, inline = {}, code = {}, markdown = { "wrap", "row", "inline", "code" }, blocks = { "wrap", "row", "markdown", "inline", "code" },
   content = {}, flow = { "blocks", "content" },
   motion = {}, tinting = { "motion" }, theme = { "motion" },
   painter = {}, input = {}, report = {}, scheduler = {},
@@ -36,6 +36,8 @@ T.done({
   { "only the painter writes", function() none(names, WRITES, { "painter" }) end },
   { "only view and painter know windows", function() none(names, WINDOWS, { "view", "painter", "init" }) end },
   { "time is handed in", function() none(names, TIME, { "scheduler", "flow", "report" }) end }, -- (flow: how long it has worked)
-  { "looks come from outside", function() none(names, { "▍", "┊" }, {}) end },
+  { "looks come from outside", function() -- (all it may draw by itself: "…" where something was cut)
+    for _, n in ipairs(names) do local s = code(n):gsub("…", "") assert(not s:find("[\128-\255]"), n .. " has signs of its own") end
+  end },
   { "none is getting too big", function() for _, n in ipairs(names) do local k = select(2, code(n):gsub("\n", "")) assert(k < 320, n .. ": " .. k .. " lines") end end },
 })
