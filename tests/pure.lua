@@ -2,7 +2,7 @@
 local T = dofile(vim.fs.dirname(arg[0]) .. "/lib.lua")
 local content, flow, blocks, wrap, md, motion = require("engine.content"), require("engine.flow"), require("engine.blocks"), require("engine.wrap"), require("engine.markdown"), require("engine.motion")
 local ALL = 1e12
-local function rows(s, w, ...) local L = md.new(w or 60, "") for _, x in ipairs({ s, ... }) do md.feed(L, x) end return vim.list_slice(L.text, 1, L.n), L end
+local function rows(s, w, ...) local L = md.new(w or 60, 0) for _, x in ipairs({ s, ... }) do md.feed(L, x) end return vim.list_slice(L.text, 1, L.n), L end
 local function follow(f, model) -- the splices, done to a plain list
   local s = f:take()
   for _, x in ipairs(s) do
@@ -46,7 +46,7 @@ T.done({
   end },
   { "markdown: the parts", function()
     T.eq(rows("one\ntwo\n\n\nthree\n- a\n- b\n\n```lua\nx = 1\n```\n# T\nend\n> q\n\n| a | b |\n|--|--|\n| 1 | *2* |\n"),
-      { "one two", "", "three", "• a", "• b", "", "", "x = 1", "", "", "T", "end", "▏ q", "", "a │ b", "──┼──", "1 │ 2" })
+      { "one two", "", "three", "• a", "• b", "", "", "x = 1", "", "", "T", "end", "q", "", "a │ b", "──┼──", "1 │ 2" })
   end },
   { "markdown: a text that ends at the closing mark keeps its last line of code", function()
     for _, mark in ipairs({ "```", "~~~" }) do
@@ -64,7 +64,7 @@ T.done({
     for i = 2, #whole - 4 do got[#got + 1] = i > 2 and whole[i]:gsub("^  ", "") or whole[i] assert(wrap.width(whole[i]) <= 60) end
     T.eq(table.concat(got), long)
     T.eq(whole[#whole - 3], "return x")
-    local G = md.new(60, "", {})
+    local G = md.new(60, 0, {})
     for i = 1, #text do md.feed(G, text:sub(i, i)) end
     T.eq({ G.text, G.spans }, { L.text, L.spans })
   end },
@@ -77,7 +77,7 @@ T.done({
     local r = T.rng(3)
     for k = 1, 8 do
       local s = T.answer(r) .. (k % 2 == 0 and "\n| one | two |\n|---|---|\n| " .. T.words(r, 9) .. " | x |\n\nafter" or "")
-      local L, was, done = md.new(70, "  ", { live = true }), {}, 0
+      local L, was, done = md.new(70, 2, { live = true }), {}, 0
       for ch in s:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
         md.feed(L, ch)
         if not L.rows0 then -- (a table's columns move while it comes)
@@ -86,7 +86,7 @@ T.done({
         assert(L.done >= done) done = L.done
         was = L.rows0 and {} or vim.list_slice(L.text, 1, L.n)
       end
-      local M, N = md.new(70, "  ", { live = true }), md.new(70, "  ", {})
+      local M, N = md.new(70, 2, { live = true }), md.new(70, 2, {})
       md.feed(M, s) md.feed(N, s)
       T.eq(L.text, M.text) T.eq(L.spans, M.spans) T.eq(L.over, M.over)
       T.eq(N.text, M.text)

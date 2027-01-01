@@ -46,6 +46,35 @@ T.done({
     assert(plain ~= bold, "bold looks like the rest")
     assert(fn.screenattr(1, 99) ~= fn.screenattr(1, 1), "the right side isn't faint")
   end },
+  { "no cursor gets into the margin, and nothing of it is copied", function()
+    local d, v = doc({}, { { set = "a", kind = "line", indent = 2, text = "Hello", guide = { "│", "EngineGuide" } },
+      { set = "b", under = "a", indent = 2, kind = "markdown", text = "one\n\n> two\n\nthree", gap = 1 } })
+    all(d)
+    local function places()
+      local at = {}
+      for l = 1, api.nvim_buf_line_count(v.buf) do api.nvim_win_set_cursor(v.win, { l, 0 }) at[l] = fn.wincol() end
+      return at
+    end
+    T.eq(places(), { 3, 5, 5, 5, 7, 5, 5 })
+    T.eq(api.nvim_buf_get_lines(v.buf, 0, -1, false), { "Hello", " ", "one", " ", "two", " ", "three" })
+    d:apply({ { set = "b", indent = 4 }, { set = "c", before = "a", kind = "line", indent = 1, text = "top" } }) all(d)
+    T.eq(places(), { 2, 3, 7, 7, 7, 9, 7, 7 })
+    d:apply({ { remove = "c" }, { set = "b", indent = 2 } }) all(d)
+    T.eq(places(), { 3, 5, 5, 5, 7, 5, 5 })
+    T.eq(#api.nvim_buf_get_extmarks(v.buf, api.nvim_create_namespace("engine.margins"), 0, -1, {}), 7)
+  end },
+  { "taken to the end, the cursor starts afresh: no column from before", function()
+    local d, v = doc({ follow = true }, { { set = "a", kind = "line", text = "a long first line" }, { set = "b", kind = "line", text = "another long line" } })
+    all(d)
+    vim.cmd("normal! gg$")
+    d:to_end(v) all(d)
+    T.eq(api.nvim_win_get_cursor(v.win), { 2, 0 })
+    vim.cmd("normal! k")
+    T.eq(api.nvim_win_get_cursor(v.win), { 1, 0 })
+    vim.cmd("normal! G$")
+    d:apply({ { set = "c", kind = "line", text = "a third long line" } }) all(d)
+    T.eq(api.nvim_win_get_cursor(v.win), { 3, 0 })
+  end },
   { "empty, filled, emptied, filled", function()
     local d, v = doc({ follow = true })
     frame(d) T.eq(screen(v)[1], "")

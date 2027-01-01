@@ -1,8 +1,10 @@
 -- Kinds of content. A kind is one of
---   function(data, text, width, indent) -> rows, spans, over      laid out whole
+--   function(data, text, width, indent) -> rows, spans, over, lead      laid out whole
 --   { new = f(width, indent, data, styles), feed = f(state, text) }   grows; a state has text, spans, over, n
 -- rows: strings: what gets copied. spans[i]: { from, to, highlight, … } in bytes, 0-based, or nil.
 -- over[i]: { column, text, highlight, … }, drawn over the row and beyond its end, never copied.
+-- A row's margin is not in it: no cursor gets there. It is `indent` cells wide, and lead[i] more when given; what is
+-- seen in it is drawn by `over`, whose columns count from the window's edge.
 local W = require("engine.wrap")
 local B = { kinds = {}, styles = {} } -- (styles: name -> how markdown looks, see markdown.lua)
 B.kinds.markdown = require("engine.markdown")
@@ -36,11 +38,11 @@ B.kinds.line = function(data, text, width, indent)
   local right, rw = data.right, 0
   if type(right) == "string" then right = { { right, "EngineFaint" } } end
   for _, p in ipairs(right or {}) do rw = rw + W.width(p[1]) end
-  if rw + 12 > edge - #indent then right, rw = nil, 0 end
-  local room = edge - #indent - (right and rw + 1 or 0)
+  if rw + 12 > edge - indent then right, rw = nil, 0 end
+  local room = edge - indent - (right and rw + 1 or 0)
   for _, p in ipairs(parts) do if not p.cut and not p.fill then room = room - W.width(p[1]) end end
-  local row, spans, over = indent, {}, {}
-  if data.band then spans = { #indent + (data.band[2] or 0), 0, data.band[1] } end
+  local row, spans, over = "", {}, {}
+  if data.band then spans = { data.band[2] or 0, 0, data.band[1] } end
   for _, p in ipairs(parts) do
     local s = p[1]:gsub("\n", " ")
     if p.cut then s = room >= (p.least or 1) and B.fit(s, room) or "" elseif p.fill then s = s:rep(math.max(3, room)) end
@@ -49,7 +51,7 @@ B.kinds.line = function(data, text, width, indent)
       row = row .. s
     end
   end
-  local at = W.width(row)
+  local at = indent + W.width(row)
   if data.band then
     spans[2] = #row
     if edge - rw > at then over = { at, (" "):rep(edge - rw - at), data.band[1] } end
@@ -65,23 +67,25 @@ end
 -- markdown with something at the left of every row: band = { text, highlight }
 B.kinds.quote = function(data, text, width, indent)
   local md, band = B.kinds.markdown, data.band or { "" }
-  local L = md.new(width, indent .. band[1], data, B.styles)
+  local w = W.width(band[1])
+  local L = md.new(width, indent + w, data, B.styles)
   md.feed(L, text .. "\n")
-  if band[2] then
-    for i = 1, L.n do L.spans[i] = vim.list_extend({ #indent, #indent + #band[1], band[2] }, L.spans[i] or {}) end
+  for i = 1, L.n do
+    L.lead[i] = w + (L.lead[i] or 0)
+    if band[2] then L.over[i] = vim.list_extend({ indent, band[1], band[2] }, L.over[i] or {}) end
   end
-  return L.text, L.spans, L.over
+  return L.text, L.spans, L.over, L.lead
 end
 
 local function rows(colour)
-  return function(data, text, width, indent)
+  return function(_, text)
     local out, spans, n = {}, {}, 0
     for l in (text .. "\n"):gmatch("(.-)\n") do
       n = n + 1
       l = l:gsub("\t", "  ")
-      out[n] = indent .. l
+      out[n] = l
       local hl = colour(l)
-      if hl then spans[n] = { #indent, #indent + #l, hl } end
+      if hl then spans[n] = { 0, #l, hl } end
     end
     return out, spans
   end
@@ -91,7 +95,7 @@ B.kinds.diff = rows(function(l) local c = l:sub(1, 1) return c == "+" and "Engin
 
 -- lays out one node. A kind that fails says so in its own place, and nowhere else.
 function B.layout(n, text, width)
-  local kind, indent = B.kinds[n.kind], (" "):rep(n.indent)
+  local kind, indent = B.kinds[n.kind], n.indent
   local function run()
     if not kind then error("no such kind", 0) end
     if type(kind) == "table" then
@@ -99,17 +103,20 @@ function B.layout(n, text, width)
       kind.feed(L, text)
       return L
     end
-    local t, s, o = kind(n.data, text, width, indent)
+    local t, s, o, lead = kind(n.data, text, width, indent)
     for i = 1, #t do if t[i]:find("\n", 1, true) then error("a row with a line break", 0) end end
-    return { text = t, spans = s or {}, over = o or {}, n = #t }
+    return { text = t, spans = s or {}, over = o or {}, lead = lead, n = #t }
   end
   local ok, L = pcall(run)
   if not ok then
-    local s = indent .. ("(can't show %s: %s)"):format(tostring(n.kind), tostring(L):gsub("\n.*", ""))
-    L = { text = { s }, spans = { { #indent, #s, "EngineError" } }, over = {}, n = 1, failed = true }
+    local s = ("(can't show %s: %s)"):format(tostring(n.kind), tostring(L):gsub("\n.*", ""))
+    L = { text = { s }, spans = { { 0, #s, "EngineError" } }, over = {}, n = 1, failed = true }
   end
-  L.w = width
+  L.w, L.indent = width, indent
   return L
 end
+
+-- how many cells stand before a row's text
+function B.margin(L, i) return L.indent + (L.lead and L.lead[i] or 0) end
 
 return B

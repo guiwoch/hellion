@@ -1,7 +1,7 @@
 -- Markdown that grows. Rows once finished are never laid out again; only the open
 -- paragraph or table is.
 --
--- A state has text, spans, over by row (see blocks.lua) and n, how many. done: how many
+-- A state has text, spans, over, lead by row (see blocks.lua) and n, how many. done: how many
 -- of them are final. The look is data.style, by name (blocks.styles); data.base: the
 -- highlight of plain text; data.live: more is coming.
 local W, inline, colours = require("engine.wrap"), require("engine.inline"), require("engine.code")
@@ -11,19 +11,19 @@ local find, sub, match = string.find, string.sub, string.match
 M.plain = { text = "EngineText", bold = "EngineBold", italic = "EngineItalic", bold_italic = "EngineBold", code = "EngineCode", link = "EngineLink",
   title = "EngineTitle", bullet = "EngineText", quote = "EngineFaint", rule = "EngineFaint", line = "EngineFaint", block = nil, lang = "EngineFaint" }
 
-local function push(L, row, spans, over)
+local function push(L, row, spans, over, lead)
   local n = L.n + 1
-  L.n, L.text[n], L.spans[n], L.over[n] = n, L.indent .. row, spans, over
+  L.n, L.text[n], L.spans[n], L.over[n], L.lead[n] = n, row, spans, over, lead
 end
 
--- `first` before the first row, `rest` before the others: { text, highlight } each
-local function wrapped(L, s, first, rest, base, room)
+-- `first` before the first row, `rest` before the others: { text, highlight } each. bar: drawn in the margin of all
+local function wrapped(L, s, first, rest, base, room, bar)
   local spans
   s, spans = inline.read(s, base, L.style, L.open)
   local r, k = W.wrap(s, room - W.width(rest[1])), 1
   for i = 1, #r, 2 do
     local lead = i == 1 and first or rest
-    local off = #L.indent + #lead[1]
+    local off = #lead[1]
     local cut = lead[2] and { off - #lead[1] + (lead[3] or 0), off - 1, lead[2] } or {}
     local a, b = r[i] - 1, r[i + 1]
     while k <= #spans and spans[k + 1] <= a do k = k + 3 end
@@ -33,7 +33,7 @@ local function wrapped(L, s, first, rest, base, room)
       cut[n + 1], cut[n + 2], cut[n + 3] = math.max(spans[j], a) + off - a, math.min(spans[j + 1], b) + off - a, spans[j + 2]
       j = j + 3
     end
-    push(L, lead[1] .. sub(s, r[i], r[i + 1]), cut)
+    push(L, lead[1] .. sub(s, r[i], r[i + 1]), cut, bar and { L.indent, bar, base }, bar and W.width(bar))
   end
 end
 local NONE = { "" }
@@ -43,11 +43,11 @@ local function want_gap(L) L.gap = L.n > 0 end
 
 -- one row of a block of code, its band to the right edge, a label at its end
 local function banded(L, s, hl, label)
-  local band, at = L.style.block, #L.indent
+  local band = L.style.block
   local spans, over = {}, nil
-  if band and s ~= "" then spans = { at, at + #s, band } end
-  if hl then for k = 1, #hl, 3 do vim.list_extend(spans, { hl[k] + at, hl[k + 1] + at, hl[k + 2] }) end end
-  local from, to = W.width(L.indent) + W.width(s), W.width(L.indent) + L.room - W.width(label or "")
+  if band and s ~= "" then spans = { 0, #s, band } end
+  if hl then for k = 1, #hl, 3 do vim.list_extend(spans, { hl[k], hl[k + 1], hl[k + 2] }) end end
+  local from, to = L.indent + W.width(s), L.indent + L.room - W.width(label or "")
   if to > from and band then over = { from, (" "):rep(to - from), band } end
   if label then over = vim.list_extend(over or {}, { to, label, L.style.lang }) end
   push(L, s, spans, over)
@@ -121,7 +121,6 @@ local function table_rows(L, lines)
   local rule = {}
   for c = 1, cols do rule[c] = ("─"):rep(widths[c]) end
   rule = table.concat(rule, "─┼─")
-  local at = #L.indent
   for r, row in ipairs(grid) do
     local height = 1
     for c = 1, cols do height = math.max(height, #row[c][3] / 2) end
@@ -134,19 +133,19 @@ local function table_rows(L, lines)
         if a then
           for j = 1, #cell[2], 3 do
             local x, y = math.max(cell[2][j], a - 1), math.min(cell[2][j + 1], b)
-            if y > x then vim.list_extend(spans, { at + #text + x - a + 1, at + #text + y - a + 1, cell[2][j + 2] }) end
+            if y > x then vim.list_extend(spans, { #text + x - a + 1, #text + y - a + 1, cell[2][j + 2] }) end
           end
         end
         text = text .. s
         if c < cols then
           text = text .. (" "):rep(widths[c] - W.width(s))
-          vim.list_extend(spans, { at + #text + 1, at + #text + 1 + #"│", L.style.line })
+          vim.list_extend(spans, { #text + 1, #text + 1 + #"│", L.style.line })
           text = text .. " │ "
         end
       end
       push(L, (text:gsub("%s+$", "")), spans)
     end
-    if r == 1 or tall and r < #grid then push(L, rule, { at, at + #rule, L.style.line }) end
+    if r == 1 or tall and r < #grid then push(L, rule, { 0, #rule, L.style.line }) end
   end
 end
 
@@ -200,7 +199,7 @@ local function line(L, s)
   if find(s, "^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") then
     close(L) want_gap(L) gap(L)
     local t = ("─"):rep(L.room)
-    return push(L, t, { #L.indent, #L.indent + #t, L.style.rule })
+    return push(L, t, { 0, #t, L.style.rule })
   end
   if find(s, "^%s*|") then
     close(L)
@@ -210,8 +209,7 @@ local function line(L, s)
   local quoted = match(s, "^%s*>%s?(.*)$")
   if quoted then
     close(L) gap(L)
-    local bar = { "▏ ", L.style.quote }
-    return wrapped(L, quoted, bar, bar, L.style.quote, L.room)
+    return wrapped(L, quoted, NONE, NONE, L.style.quote, L.room - 2, "▏ ")
   end
   local ind, bullet, item = match(s, "^(%s*)([-*+])%s+(.*)$")
   if not ind then ind, bullet, item = match(s, "^(%s*)(%d+[.)])%s+(.*)$") end
@@ -226,8 +224,8 @@ end
 
 function M.new(width, indent, data, styles)
   local style = data and data.style and styles and styles[data.style] or M.plain
-  return { room = math.max(1, width - W.width(indent) - (data and data.margin or 0)), indent = indent, style = style, base = data and data.base or style.text,
-    live = data and data.live, text = {}, spans = {}, over = {}, n = 0, done = 0, tail = "", gap = false }
+  return { room = math.max(1, width - indent - (data and data.margin or 0)), indent = indent, style = style, base = data and data.base or style.text,
+    live = data and data.live, text = {}, spans = {}, over = {}, lead = {}, n = 0, done = 0, tail = "", gap = false }
 end
 
 local BIG = 80 -- lines of code beyond which colours wait for the block's end
@@ -235,7 +233,7 @@ local BIG = 80 -- lines of code beyond which colours wait for the block's end
 -- More text. Returns the first row that may differ; L.recolour: one before it whose colours do.
 function M.feed(L, s)
   local from = L.done + 1
-  for i = L.n, from, -1 do L.text[i], L.spans[i], L.over[i] = nil, nil, nil end
+  for i = L.n, from, -1 do L.text[i], L.spans[i], L.over[i], L.lead[i] = nil, nil, nil, nil end
   L.n, L.gap, L.para, L.rows, L.recolour = L.done, L.gap0 or false, L.para0, L.rows0, nil
   L.open = false
   local all, i, lines = L.tail .. s, 1, 0

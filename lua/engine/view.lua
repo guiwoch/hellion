@@ -55,7 +55,7 @@ function V:hold()
     local L = n and self.flow:laid(n)
     return n and { n = n, i = i, from_end = L.n - i, parents = V.parents(n) }
   end
-  self.kept = { top = spot(top - 1), cur = spot(cur[1] - 1), off = cur[1] - top, col = cur[2] }
+  self.kept = { top = spot(top - 1), cur = spot(cur[1] - 1), off = cur[1] - top, line = cur[1], col = cur[2] }
 end
 
 function V.parents(n) local t = {} while n.parent do t[#t + 1] = n n = n.parent end return t end
@@ -81,12 +81,16 @@ function V:settle(frame)
       self.goal = nil
       frame.line = math.min(total, self.flow:first(n) + 1)
       frame.top = g.at == "centre" and frame.line - math.floor(h / 2) or g.at == "bottom" and frame.line - h + 1 or frame.line
-      frame.top, frame.col = math.max(1, frame.top), 0
+      frame.top, frame.col, frame.jump = math.max(1, frame.top), 0, true
       return
     end
   end
   frame.col = k.col
-  if self.at_end then frame.top, frame.line = math.max(1, total - h + 1 + math.floor(h * self.free)), total return end
+  if self.at_end then
+    frame.top, frame.line = math.max(1, total - h + 1 + math.floor(h * self.free)), total
+    if total ~= k.line then frame.col, frame.jump = 0, true end
+    return
+  end
   frame.top = math.max(1, math.min(find(self, k.top) or 1, total))
   local line = find(self, k.cur) or frame.top
   -- the cursor's thing went off the screen: the cursor keeps its place on it instead

@@ -3,7 +3,7 @@
 local api = vim.api
 local P = {}
 P.__index = P
-local ns = api.nvim_create_namespace("engine")
+local ns, margins = api.nvim_create_namespace("engine"), api.nvim_create_namespace("engine.margins")
 local by_win = {}
 
 -- look(first, last) -> { [row] = { spans, tints, over, guides } }
@@ -19,14 +19,22 @@ function P.new(win, look)
 end
 function P:close() if by_win[self.win] == self then by_win[self.win] = nil end end
 
--- frame: { splices = { { first, last, lines } }, recolour = { { first, last } }, top, line, col }
+-- the empty cells before a row's text, made so that they are no part of it
+local cells = setmetatable({}, { __index = function(t, n) t[n] = { { (" "):rep(n) } } return t[n] end })
+
+-- frame: { splices = { { first, last, lines, margins } }, recolour = { { first, last } }, top, line, col, jump = taken to another place }
 function P:paint(frame)
   local buf, win = self.buf, self.win
   if #frame.splices > 0 then
     vim.bo[buf].modifiable = true
     for _, s in ipairs(frame.splices) do
       -- (nvim never has less than one row; an empty window's belongs to nobody)
-      api.nvim_buf_set_lines(buf, s[1], self.rows == 0 and 1 or s[2], false, s[3])
+      local last = self.rows == 0 and 1 or s[2]
+      if last > s[1] then api.nvim_buf_clear_namespace(buf, margins, s[1], last) end
+      api.nvim_buf_set_lines(buf, s[1], last, false, s[3])
+      for i, n in ipairs(s[4]) do
+        if n > 0 then api.nvim_buf_set_extmark(buf, margins, s[1] + i - 1, 0, { virt_text = cells[n], virt_text_pos = "inline" }) end
+      end
       self.rows = self.rows + #s[3] - (s[2] - s[1])
     end
     vim.bo[buf].modifiable = false
@@ -34,6 +42,8 @@ function P:paint(frame)
   local info = vim.fn.getwininfo(win)[1]
   if info.topline ~= frame.top or api.nvim_win_get_cursor(win)[1] ~= frame.line then
     api.nvim_win_call(win, function() vim.fn.winrestview({ topline = frame.top, lnum = frame.line, col = frame.col, leftcol = info.leftcol }) end)
+    -- (else j and k still aim for the column of the place it was taken from)
+    if frame.jump then api.nvim_win_set_cursor(win, { frame.line, frame.col }) end
   end
   for _, r in ipairs(frame.recolour) do
     local a, b = math.max(r[1], frame.top - 1), math.min(r[2], frame.top - 1 + info.height, math.max(1, self.rows))

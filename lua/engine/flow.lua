@@ -1,9 +1,9 @@
 -- One content at one width, as rows. Keeps what is laid out, knows which row belongs to
--- which node, and turns what happened into splices: { first, last, lines } on the rows as
--- they were (0-based, last not included), in order. Touches no window.
+-- which node, and turns what happened into splices: { first, last, lines, margins } on the rows as
+-- they were (0-based, last not included), in order; margins: cells before each line. Touches no window.
 -- A node not laid out yet takes no rows; work() gets to it.
 local blocks, content = require("engine.blocks"), require("engine.content")
-local hr = vim.uv.hrtime
+local hr, margin = vim.uv.hrtime, blocks.margin
 local F = {}
 F.__index = F
 
@@ -71,7 +71,13 @@ function F:at(row)
   return n, i
 end
 
-local function put(self, a, b, lines) self.splices[#self.splices + 1] = { a, b, lines } end
+-- rows to put in the window. An empty one with a margin holds a space: else nvim shows its cursor before the margin.
+local function rows() return { lines = {}, margins = {} } end
+local function add(t, line, margin)
+  local n = #t.lines + 1
+  t.lines[n], t.margins[n] = line == "" and margin > 0 and " " or line, margin
+end
+local function put(self, a, b, t) self.splices[#self.splices + 1] = { a, b, t and t.lines or {}, t and t.margins or {} } end
 
 local function forget(self, n)
   self.lay[n] = nil
@@ -84,19 +90,18 @@ local function lay_out(self, n)
   return L
 end
 
-local function gather(self, n, lines, till)
+local function gather(self, n, t, till)
   local L = lay_out(self, n)
   self.lay[n] = L
   L.sum = L.n + L.above
-  for _ = 1, L.above do lines[#lines + 1] = "" end
-  local at = #lines
-  for i = 1, L.n do lines[at + i] = L.text[i] end
+  for _ = 1, L.above do add(t, "", n.indent) end
+  for i = 1, L.n do add(t, L.text[i], margin(L, i)) end
   if n.open then
     local late
     for i, k in ipairs(n.kids) do
       if not k.hidden then
         if hr() > till then late = i break end
-        gather(self, k, lines, till)
+        gather(self, k, t, till)
         L.sum = L.sum + self.lay[k].sum
       end
     end
@@ -104,15 +109,20 @@ local function gather(self, n, lines, till)
   end
 end
 
--- rows from i on were `was` (up to `old`); write only what differs
-local function redo(self, n, i, old, was)
+-- rows from i on were `was` (up to `old`), laid out as O; write only what differs
+local function redo(self, n, i, old, was, O)
   local L = self.lay[n]
   local now, a, x, y = L.text, i, old, L.n
-  while a <= x and a <= y and was[a] == now[a] do a = a + 1 end
-  while x >= a and y >= a and was[x] == now[y] do x, y = x - 1, y - 1 end
+  local function same(j, k) return was[j] == now[k] and margin(O, j) == margin(L, k) end
+  while a <= x and a <= y and same(a, a) do a = a + 1 end
+  while x >= a and y >= a and same(x, y) do x, y = x - 1, y - 1 end
   local base = self:row(n) + L.above
   if L.n ~= old then grow(self, n, L.n - old) end
-  if a <= x or a <= y then put(self, base + a - 1, base + x, vim.list_slice(now, a, y)) end
+  if a <= x or a <= y then
+    local t = rows()
+    for k = a, y do add(t, now[k], margin(L, k)) end
+    put(self, base + a - 1, base + x, t)
+  end
   if i <= L.n then self.recolour[#self.recolour + 1] = { n, i } end
   return a
 end
@@ -120,13 +130,14 @@ end
 local function relay(self, n)
   local L = self.lay[n]
   local new = lay_out(self, n)
-  if new.above ~= L.above then
-    local at = self:row(n)
-    put(self, at, at + L.above, vim.fn["repeat"]({ "" }, new.above))
+  if new.above ~= L.above or new.above > 0 and new.indent ~= L.indent then
+    local at, t = self:row(n), rows()
+    for _ = 1, new.above do add(t, "", new.indent) end
+    put(self, at, at + L.above, t)
     grow(self, n, new.above - L.above)
   end
   new.sum, self.lay[n] = L.sum, new
-  redo(self, n, 1, L.n, L.text)
+  redo(self, n, 1, L.n, L.text, L)
   if self.on_relay then self.on_relay(n) end
 end
 
@@ -139,7 +150,7 @@ function F:removing(n)
   if not L then return end
   local at = self:row(n)
   grow(self, n.parent, -L.sum)
-  if L.sum > 0 then put(self, at, at + L.sum, {}) end
+  if L.sum > 0 then put(self, at, at + L.sum) end
   forget(self, n)
 end
 
@@ -158,7 +169,7 @@ function F:grew(n, text)
     L.text, L.n = all, old
     return relay(self, n)
   end
-  local a = redo(self, n, from, old, was)
+  local a = redo(self, n, from, old, was, L)
   if L.recolour then self.recolour[#self.recolour + 1] = { n, L.recolour } end
   if self.on_grew then self.on_grew(n, a, was[a] or "") end
 end
@@ -176,7 +187,7 @@ function F:folded(n)
   local at, gone = self:row(n) + own, L.sum - own
   if gone > 0 then
     grow(self, n, -gone)
-    put(self, at, at + gone, {})
+    put(self, at, at + gone)
     for _, k in ipairs(n.kids) do if self.lay[k] then forget(self, k) end end
   end
 end
@@ -199,10 +210,10 @@ function F:work(ns)
       -- (changing rows costs the window about twice what adding them does)
       if L.w ~= self.width then relay(self, n) till = math.min(till, from + ns / 3) end
     elseif P and n.parent.open then
-      local at, lines = self:row(n), {}
-      gather(self, n, lines, till)
+      local at, t = self:row(n), rows()
+      gather(self, n, t, till)
       grow(self, n.parent, self.lay[n].sum)
-      if #lines > 0 then put(self, at, at, lines) end
+      if #t.lines > 0 then put(self, at, at, t) end
     end
   until #todo == 0 or hr() > till
   return #todo == 0
