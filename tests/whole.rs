@@ -1,0 +1,245 @@
+//! The daemon as clients meet it: a real one, its socket, a small agent (agent.py). Each test has its own.
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+struct Daemon { dir: PathBuf, child: Child, linger: &'static str }
+fn daemon(name: &str, linger: &'static str) -> Daemon {
+    let dir = std::env::temp_dir().join(format!("hd-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("store")).unwrap();
+    let agent = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/agent.py");
+    std::fs::write(dir.join("providers.json"), json!({ "fake": { "command": ["python3", agent] } }).to_string()).unwrap();
+    let child = start(&dir, linger);
+    Daemon { dir, child, linger }
+}
+fn start(dir: &PathBuf, linger: &str) -> Child {
+    let c = Command::new(env!("CARGO_BIN_EXE_helliond")).env("HELLION_HOME", dir).env("AGENT_STORE", dir.join("store")).env("HELLION_PROVIDERS", dir.join("providers.json")).env("HELLION_LINGER_MS", linger).spawn().unwrap();
+    for _ in 0..500 { if UnixStream::connect(dir.join("socket")).is_ok() { return c } std::thread::sleep(Duration::from_millis(5)); }
+    panic!("it didn't start");
+}
+impl Daemon {
+    fn client(&self) -> Client {
+        let s = UnixStream::connect(self.dir.join("socket")).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        Client { out: s.try_clone().unwrap(), lines: BufReader::new(s), id: 0, things: vec![], n: 0, session: String::new(), past: vec![] }
+    }
+    fn again(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); let _ = std::fs::remove_file(self.dir.join("socket")); self.child = start(&self.dir, self.linger); }
+}
+impl Drop for Daemon { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); let _ = std::fs::remove_dir_all(&self.dir); } }
+
+/// Does what any client would: keeps the things, by the news alone.
+struct Client { out: UnixStream, lines: BufReader<UnixStream>, id: u64, things: Vec<(String, Value)>, n: u64, session: String, past: Vec<(u64, Vec<(String, Value)>)> }
+impl Client {
+    fn next(&mut self) -> Value {
+        let mut l = String::new();
+        self.lines.read_line(&mut l).expect("nothing came in 5 s");
+        assert!(!l.is_empty(), "the daemon hung up");
+        let v: Value = serde_json::from_str(&l).unwrap();
+        if v["thing"].is_string() { self.take(&v) }
+        v
+    }
+    fn take(&mut self, v: &Value) {
+        if v["n"].is_u64() && self.n > 0 { self.past.push((self.n, self.things.clone())) }
+        if v["n"].is_u64() { if v["n"].as_u64() <= Some(self.n) { return } self.n = v["n"].as_u64().unwrap(); }
+        let id = v["id"].as_str().unwrap().to_string();
+        if v["remove"] == true { return self.things.retain(|(x, _)| *x != id) }
+        if !self.things.iter().any(|(x, _)| *x == id) { self.things.push((id.clone(), json!({ "thing": v["thing"] }))) }
+        let t = &mut self.things.iter_mut().find(|(x, _)| *x == id).unwrap().1;
+        if let Some(f) = v["grow"].as_str() {
+            let old = t[f].as_str().unwrap_or("").to_string();
+            let at = v["at"].as_u64().unwrap() as usize;
+            assert!(at <= old.len(), "a gap: {v}");
+            let text = v["text"].as_str().unwrap();
+            t[f] = (old.clone() + text.get(old.len() - at..).unwrap_or("")).into();
+        }
+        for (k, x) in v["set"].as_object().into_iter().flatten() { if x.is_null() { t.as_object_mut().unwrap().remove(k); } else { t[k] = x.clone(); } }
+    }
+    fn ask(&mut self, what: &str, mut m: Value) -> Result<Value, String> {
+        self.id += 1;
+        m["id"] = self.id.into();
+        m["do"] = what.into();
+        if !self.session.is_empty() && m["session"].is_null() { m["session"] = self.session.as_str().into() }
+        writeln!(self.out, "{m}").unwrap();
+        loop {
+            let v = self.next();
+            if v["re"] == self.id { return v["no"].as_str().map_or(Ok(v["ok"].clone()), |e| Err(e.into())) }
+        }
+    }
+    fn join(&mut self, session: &str, from: Option<u64>) {
+        let mut m = json!({ "session": session });
+        if let Some(f) = from { m["from"] = f.into() }
+        let all = self.ask("join", m).unwrap();
+        self.session = session.into();
+        for t in all["things"].as_array().into_iter().flatten().chain(all["news"].as_array().into_iter().flatten()) { self.take(t) }
+        self.n = all["n"].as_u64().unwrap();
+    }
+    fn begin(&mut self) -> String {
+        let id = self.ask("session.new", json!({ "provider": "fake", "folder": "/" })).unwrap()["session"].as_str().unwrap().to_string();
+        self.join(&id, None);
+        self.until("idle");
+        id
+    }
+    fn say(&mut self, t: &str) { self.ask("message.send", json!({ "parts": [{ "text": t }] })).unwrap(); }
+    fn get(&self, id: &str, f: &str) -> Value { self.things.iter().find(|(x, _)| x == id).map_or(Value::Null, |(_, t)| t[f].clone()) }
+    fn until(&mut self, state: &str) { while self.get("session", "state") != state { self.next(); } }
+    fn done(&mut self) { while self.get("session", "ended").is_null() { self.next(); } }
+    /// each entry in a few words
+    fn told(&self) -> Vec<String> {
+        self.things.iter().filter(|(_, t)| t["thing"] != "session").map(|(_, t)| {
+            let words = t["text"].as_str().or(t["name"].as_str()).or(t["title"].as_str()).map(String::from).unwrap_or_else(|| t["parts"].as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect());
+            format!("{}{}{}: {}", t["kind"].as_str().unwrap_or("question"), t["state"].as_str().map(|s| format!(" {s}")).unwrap_or_default(), if t["live"] == true { " live" } else { "" }, words.trim())
+        }).collect()
+    }
+}
+
+#[test]
+fn a_turn_and_a_second_client_sees_the_same() {
+    let d = daemon("turn", "60000");
+    let (mut a, mut b) = (d.client(), d.client());
+    let id = a.begin();
+    a.say("say one two ; call Read ; think hm ; say the end");
+    b.join(&id, None);
+    a.done();
+    b.done();
+    assert_eq!(a.told(), ["message sent: say one two ; call Read ; think hm ; say the end", "text: one two", "tool done: Read", "thought: hm", "text: the end"]);
+    assert_eq!(a.things, b.things);
+    assert_eq!((a.get("session", "title"), a.get("session", "ended")), (json!("say one two ; call Read ; think hm ; say the end"), json!("done")));
+    // from any number on, one ends up with the same
+    assert!(a.past.len() > 10);
+    for (n, things) in a.past.clone() {
+        let mut c = d.client();
+        (c.n, c.things) = (n, things);
+        c.join(&id, Some(n));
+        assert_eq!((c.n, &c.things), (a.n, &a.things), "from {n} on");
+    }
+}
+
+#[test]
+fn asked_and_answered() {
+    let d = daemon("ask", "60000");
+    let mut a = d.client();
+    a.begin();
+    a.say("allow ; ask");
+    a.until("waiting");
+    let q = |c: &Client| c.things.iter().rfind(|(_, t)| t["thing"] == "question" && t["state"] == "waiting").map(|(id, _)| id.clone()).unwrap();
+    let first = q(&a);
+    assert_eq!(a.get(&first, "permission"), true);
+    a.ask("question.answer", json!({ "question": first, "answers": [{ "chosen": [1] }] })).unwrap();
+    while a.things.iter().filter(|(_, t)| t["thing"] == "question").count() < 2 { a.next(); }
+    let second = q(&a);
+    assert_eq!(a.get(&second, "questions")[0], json!({ "header": "Colour", "question": "Which?", "many": false, "own": true, "choices": [{ "name": "Red", "about": null }, { "name": "Blue", "about": null }] }));
+    assert_eq!(a.ask("question.answer", json!({ "question": second, "answers": [{ "chosen": [0] }] })), Err("question 2 has no answer".into()));
+    a.ask("question.answer", json!({ "question": second, "answers": [{ "own": "green" }, { "chosen": [0, 1] }] })).unwrap();
+    assert!(a.ask("question.answer", json!({ "question": second, "answers": [] })).is_err());
+    a.done();
+    let text: String = a.told().iter().filter(|t| t.starts_with("text")).cloned().collect();
+    assert!(text.contains(r#""optionId": "n""#) && text.contains(r#"{"action": "accept", "content": {"question_0_custom": "green", "question_1": ["here", "there"]}}"#), "{text}");
+}
+
+#[test]
+fn what_is_sent_meanwhile_waits_its_turn_and_a_turn_can_be_stopped() {
+    let d = daemon("queue", "60000");
+    let mut a = d.client();
+    a.begin();
+    a.say("wait");
+    a.say("say second");
+    let third = a.ask("message.send", json!({ "parts": [{ "text": "say third" }] })).unwrap()["entry"].as_str().unwrap().to_string();
+    assert_eq!(a.told(), ["message sent: wait", "message queued: say second", "message queued: say third"]);
+    a.ask("message.take_back", json!({ "entry": third })).unwrap();
+    a.ask("turn.stop", json!({})).unwrap();
+    while !a.told().iter().any(|t| t == "text: second") { a.next(); }
+    assert_eq!(a.told(), ["message sent: wait", "message sent: say second", "text: second"]);
+    a.until("idle");
+    assert!(a.ask("turn.stop", json!({})).unwrap_err().contains("idle"));
+}
+
+#[test]
+fn a_failed_turn_gives_back_what_waited() {
+    let d = daemon("fail", "60000");
+    let mut a = d.client();
+    a.begin();
+    a.say("allow ; fail");
+    a.until("waiting");
+    a.say("say later");
+    let q = a.things.iter().find(|(_, t)| t["thing"] == "question").unwrap().0.clone();
+    a.ask("question.answer", json!({ "question": q, "answers": [{ "chosen": [0] }] })).unwrap();
+    a.done();
+    assert_eq!((a.get("session", "error"), a.get("session", "draft")), (json!("no credit"), json!({ "parts": [{ "text": "say later" }] })));
+}
+
+#[test]
+fn an_agent_that_dies_says_why_and_can_go_on() {
+    let d = daemon("die", "60000");
+    let mut a = d.client();
+    let id = a.begin();
+    a.say("say hello ; die");
+    a.until("failed");
+    assert_eq!(a.get("session", "error"), "the agent ended: out of memory");
+    assert!(a.ask("message.send", json!({ "parts": [{ "text": "x" }] })).unwrap_err().contains("failed"));
+    let before = a.told();
+    a.ask("session.open", json!({})).unwrap();
+    a.until("idle");
+    assert_eq!(a.told(), before, "what is known stays as it is");
+    a.say("say again");
+    a.done();
+    assert_eq!(a.told().len(), before.len() + 2);
+    // and by another's hand: the agent knows more than we do
+    let sid = a.get("session", "agent_session").as_str().unwrap().to_string();
+    a.ask("session.close", json!({})).unwrap();
+    a.until("off");
+    writeln!(std::fs::OpenOptions::new().append(true).open(d.dir.join("store").join(sid)).unwrap(), "[\"user\", \"elsewhere\"]").unwrap();
+    a.ask("session.open", json!({ "session": id })).unwrap();
+    a.until("idle");
+    assert_eq!(a.told().last().unwrap(), "message sent: elsewhere");
+}
+
+#[test]
+fn killed_and_started_again_all_is_there() {
+    let mut d = daemon("kill", "60000");
+    let mut a = d.client();
+    let id = a.begin();
+    a.say("say one two three");
+    a.done();
+    a.ask("draft.save", json!({ "draft": "half a sen" })).unwrap();
+    a.say("shell ; say four ; wait");
+    while !a.told().iter().any(|t| t.contains("four")) { a.next(); }
+    std::thread::sleep(Duration::from_millis(600)); // (to disk four times a second)
+    d.again();
+    let mut b = d.client();
+    assert_eq!(b.ask("sessions", json!({})).unwrap()["sessions"][0]["set"]["state"], "off");
+    b.join(&id, None);
+    let told = b.told();
+    assert_eq!(told[..3], ["message sent: say one two three", "text: one two three", "message sent: shell ; say four ; wait"]);
+    assert!(told.contains(&"text: four".to_string()) && told.contains(&"shell stopped: build".to_string()), "{told:?}");
+    assert_eq!((b.get("session", "state"), b.get("session", "ended")), (json!("off"), json!("failed")));
+}
+
+#[test]
+fn options_and_tasks() {
+    let d = daemon("set", "60000");
+    let mut a = d.client();
+    a.begin();
+    assert!(a.ask("session.set", json!({ "option": "model", "value": "huge" })).is_err());
+    a.ask("session.set", json!({ "option": "model", "value": "big" })).unwrap();
+    assert_eq!(a.get("session", "options")[0]["value"], "big");
+    a.say("shell");
+    a.done();
+    let t = a.things.iter().find(|(_, t)| t["thing"] == "task").unwrap().0.clone();
+    a.ask("task.stop", json!({ "task": t })).unwrap();
+    assert_eq!(a.get(&t, "state"), "stopped");
+    assert!(a.ask("turn.fly", json!({})).is_err() && a.ask("session.set", json!({ "option": "model" })).is_err());
+}
+
+#[test]
+fn one_of_it_for_a_user_and_it_ends_alone() {
+    let mut d = daemon("alone", "300");
+    let second = Command::new(env!("CARGO_BIN_EXE_helliond")).env("HELLION_HOME", &d.dir).status().unwrap();
+    assert!(second.success());
+    let t = Instant::now();
+    d.child.wait().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(3) && !d.dir.join("socket").exists());
+}

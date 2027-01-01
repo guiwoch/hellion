@@ -1,0 +1,407 @@
+//! One session's life: it starts, takes messages, asks, ends. No processes and no sockets: what goes to the agent waits
+//! in `to_agent`, what goes to clients in `book.news` and `replies`, until the hub takes it.
+use crate::acp::{Asked, Reader, options};
+use crate::prompt;
+use crate::store::{Book, Change, Store, now};
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// Who asked, and under which number of theirs.
+pub type Ask = (u64, Value);
+
+enum Wait { Init, New, Load, Prompt, Steer(String), Option(String, Value), Background, StopTask, Limits }
+struct Waiting { what: Wait, ask: Option<Ask>, until: Option<u64> }
+
+const PATIENCE: u64 = 15_000; // ms an agent has to answer what somebody waits for
+
+#[derive(Default)]
+pub struct Session {
+    pub book: Book,
+    pub to_agent: Vec<Value>,
+    pub replies: Vec<(Ask, Result<Value, String>)>,
+    reader: Reader,
+    theirs: String, // the agent's id of it
+    next: u64,
+    waiting: HashMap<u64, Waiting>,
+    asked: HashMap<String, Asked>,
+    prompting: bool,
+    steered: HashMap<String, Value>, // messages on their way into the running turn -> the agent's name for them
+    plain: HashSet<&'static str>,    // options the agent has in the old way: model, mode
+    replay: Vec<Value>,              // what it told of old times, while that is known here already
+    tells_taken: bool,
+    pub alive: bool,
+}
+
+fn said(err: &Value) -> Option<String> {
+    if err.is_null() { return None }
+    let of = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty() && *s != "Internal error").map(String::from);
+    let d = &err["data"];
+    Some(of(&err["message"]).or(of(&d["details"])).or(of(&d["message"])).or(of(&d["error"])).or(of(d)).unwrap_or("error".into()).replace('\n', " · "))
+}
+
+impl Session {
+    pub fn new(store: Store) -> Session {
+        let mut s = Session { book: Book { store, news: vec![] }, ..Default::default() };
+        s.reader.remember(&s.book);
+        s.theirs = s.get("agent_session").as_str().unwrap_or("").into();
+        if s.book.store.get("session").is_some() && s.state() != "off" && s.state() != "failed" { s.over(None) }
+        s
+    }
+    pub fn get(&self, field: &str) -> &Value { self.book.store.field("session", field) }
+    pub fn state(&self) -> &str { self.get("state").as_str().unwrap_or("off") }
+    pub fn busy_beside(&self) -> bool { self.book.store.each("task").any(|(_, t)| t["state"] == "running") }
+    fn tell(&mut self, fields: Value) { self.book.set("session", "session", fields) }
+
+    fn request(&mut self, method: &str, params: Value, what: Wait, ask: Option<Ask>) {
+        self.next += 1;
+        self.to_agent.push(json!({ "jsonrpc": "2.0", "id": self.next, "method": method, "params": params }));
+        let until = ask.is_some().then(|| now() + PATIENCE);
+        self.waiting.insert(self.next, Waiting { what, ask, until });
+    }
+
+    // beginning and end -------------------------------------------------------------
+
+    pub fn start(&mut self) {
+        self.alive = true;
+        self.tell(json!({ "state": "starting", "error": null, "ended": null }));
+        self.request("initialize", json!({
+            "protocolVersion": 1,
+            "clientInfo": { "name": "hellion", "version": env!("CARGO_PKG_VERSION") },
+            "clientCapabilities": {
+                "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false,
+                "session": { "cursors": {}, "compaction": {} }, "elicitation": { "form": {} }, "subagents": {},
+                "_meta": { "jetbrains": { "air": { "version": 1, "capabilities": ["sessionRewind", "asyncTasks", "nativeSubagentSessions", "backgroundSubagents", "loadReplayEnd"] } } }
+            }
+        }), Wait::Init, None);
+    }
+
+    /// The agent is gone. why: nothing when that was wanted.
+    pub fn over(&mut self, why: Option<String>) {
+        self.alive = false;
+        self.reader = Reader::default();
+        self.reader.remember(&self.book);
+        for id in self.asked.drain().map(|(id, _)| id).collect::<Vec<_>>() { self.book.set("question", &id, json!({ "state": "dismissed" })) }
+        let mut cut: Vec<(&'static str, String, Value)> = vec![];
+        for (id, e) in self.book.store.each("entry") {
+            if e.contains_key("live") { cut.push(("entry", id.into(), json!({ "live": null }))) }
+            else if e.get("state") == Some(&json!("running")) { cut.push(("entry", id.into(), json!({ "state": "failed" }))) }
+        }
+        for (id, q) in self.book.store.each("question") { if q["state"] == "waiting" { cut.push(("question", id.into(), json!({ "state": "dismissed" }))) } }
+        for (id, t) in self.book.store.each("task") { if t["state"] == "running" { cut.push(("task", id.into(), json!({ "state": "stopped", "ended": now() }))) } }
+        for (thing, id, f) in cut { self.book.set(thing, &id, f) }
+        self.back_to_draft();
+        for w in self.waiting.drain().map(|(_, w)| w).collect::<Vec<_>>() {
+            if let Some(a) = w.ask { self.replies.push((a, Err("the agent ended".into()))) }
+        }
+        (self.prompting, self.to_agent) = (false, vec![]);
+        self.steered.clear();
+        let worked = self.get("since").as_u64();
+        self.tell(json!({ "state": if why.is_some() { "failed" } else { "off" }, "error": why, "since": null }));
+        if let Some(t) = worked { self.tell(json!({ "took": now().saturating_sub(t), "ended": "failed" })) }
+    }
+
+    fn ready(&mut self, res: &Value, loaded: bool) {
+        self.reader.settle_all(&mut self.book);
+        if loaded { self.catch_up() }
+        (self.reader.replaying, self.reader.deaf) = (false, false);
+        if let Some(id) = res["sessionId"].as_str() { self.theirs = id.into() }
+        let mut opts = options(&res["configOptions"]);
+        for (what, all, now_at, id) in [("model", "models", "currentModelId", "modelId"), ("mode", "modes", "currentModeId", "id")] {
+            let (m, list) = (&res[all], opts.as_array_mut().expect("options"));
+            if m.is_null() || list.iter().any(|o| o["id"] == what || o["what"] == what) { continue }
+            let choices: Vec<Value> = m[if what == "model" { "availableModels" } else { "availableModes" }].as_array().into_iter().flatten()
+                .map(|c| json!({ "value": c[id], "name": c["name"], "about": c["description"] })).collect();
+            list.push(json!({ "id": what, "name": what, "what": what, "value": m[now_at], "choices": choices }));
+            self.plain.insert(what);
+        }
+        self.tell(json!({ "agent_session": self.theirs, "options": opts }));
+        self.mood(None);
+        if self.get("can")["limits"] == true { self.request("quota/status", json!({}), Wait::Limits, None) }
+        self.go_on();
+    }
+
+    /// An old session's own memory of itself: taken over only when it knows more than is known here.
+    fn catch_up(&mut self) {
+        let told = std::mem::take(&mut self.replay);
+        let (mut theirs, mut last) = (0, false);
+        for p in &told {
+            let u = &p["update"];
+            let mine = u["sessionUpdate"] == "user_message_chunk";
+            if mine && !last { theirs += 1 }
+            if u["sessionUpdate"] != "cursor_update" { last = mine }
+        }
+        let ours = self.book.store.each("entry").filter(|(_, e)| e["kind"] == "message" && e.get("task").is_none()).count();
+        if theirs <= ours { return }
+        for thing in ["entry", "question", "task"] {
+            for id in self.book.store.each(thing).map(|(id, _)| id.to_string()).collect::<Vec<_>>() { self.book.change(Change::Remove(thing, id)) }
+        }
+        self.reader = Reader::default();
+        self.reader.replaying = true;
+        for p in &told { self.reader.update(&mut self.book, p, &self.theirs) }
+        self.reader.settle_all(&mut self.book);
+    }
+
+    // what it is at --------------------------------------------------------------------
+
+    /// Works out the state from what is going on. end: how the last work ended, if it just did.
+    fn mood(&mut self, end: Option<(&str, Option<String>)>) {
+        let turn = self.book.store.each("task").any(|(_, t)| t["kind"] == "turn" && t["state"] == "running");
+        let state = if !self.asked.is_empty() { "waiting" } else if self.prompting || turn { "working" } else { "idle" };
+        let since = self.get("since").as_u64();
+        if state == "idle" {
+            let mut f = json!({ "state": state, "since": null });
+            if let Some(t) = since {
+                f["took"] = now().saturating_sub(t).into();
+                f["ended"] = "done".into();
+            }
+            if let Some((how, error)) = end { f["ended"] = how.into(); f["error"] = error.into(); }
+            self.tell(f);
+        } else {
+            self.tell(json!({ "state": state, "since": since.unwrap_or_else(now), "ended": null, "error": null }));
+        }
+    }
+
+    // messages -------------------------------------------------------------------------
+
+    fn send(&mut self, parts: Value) -> Value {
+        if self.get("title").is_null() {
+            let first: String = prompt::plain(&parts).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(50).collect();
+            if !first.is_empty() { self.tell(json!({ "title": first })) }
+        }
+        self.tell(json!({ "draft": null, "used": now() }));
+        let id = self.book.add("entry", 'e', json!({ "kind": "message", "at": now(), "parts": parts, "state": "queued" }));
+        if self.prompting && self.get("can")["steer"] == true {
+            let (prompt, meta) = self.prompt(&id);
+            self.steered.insert(id.clone(), Value::Null);
+            self.request("_session/steering", json!({ "sessionId": self.theirs, "prompt": prompt, "_meta": meta }), Wait::Steer(id.clone()), None);
+        } else {
+            self.go_on();
+        }
+        json!({ "entry": id })
+    }
+    fn prompt(&self, id: &str) -> (Value, Value) {
+        let parts = self.book.store.field(id, "parts");
+        (prompt::build(parts, self.get("folder").as_str().unwrap_or("/")), if self.get("can")["pastes"] == true { prompt::pastes(parts) } else { Value::Null })
+    }
+    fn queued(&self) -> Vec<String> {
+        self.book.store.each("entry").filter(|(id, e)| e["kind"] == "message" && e["state"] == "queued" && !self.steered.contains_key(*id)).map(|(id, _)| id.to_string()).collect()
+    }
+    /// the first message that waits goes, when nothing else runs
+    fn go_on(&mut self) {
+        if self.prompting || !matches!(self.state(), "idle" | "working") || !self.alive { return }
+        let Some(id) = self.queued().into_iter().next() else { return };
+        self.reader.settle_all(&mut self.book);
+        let last = self.book.store.each("entry").next_back().is_some_and(|(x, _)| x == id);
+        if last { self.book.set("entry", &id, json!({ "state": "sent" })) } else { self.book.move_last("entry", &id, json!({ "state": "sent" })) }
+        let (prompt, meta) = self.prompt(&id);
+        self.prompting = true;
+        self.tell(json!({ "since": now(), "tokens": null }));
+        self.mood(None);
+        self.request("session/prompt", json!({ "sessionId": self.theirs, "prompt": prompt, "_meta": meta }), Wait::Prompt, None);
+    }
+    /// a message sent meanwhile is part of the conversation from here on
+    fn landed(&mut self, id: &str) {
+        if self.steered.remove(id).is_none() { return }
+        self.reader.settle(&mut self.book, "");
+        self.book.move_last("entry", id, json!({ "state": "sent", "joined": true }));
+    }
+    /// what couldn't be sent is not lost
+    fn back_to_draft(&mut self) {
+        let waiting = self.queued();
+        if waiting.is_empty() { return }
+        let parts: Vec<Value> = waiting.iter().flat_map(|id| self.book.store.field(id, "parts").as_array().cloned().unwrap_or_default()).collect();
+        if self.get("draft").is_null() {
+            self.tell(json!({ "draft": { "parts": parts } }));
+            for id in waiting { self.book.change(Change::Remove("entry", id)) }
+        }
+    }
+
+    fn turn_ended(&mut self, err: &Value, res: &Value) {
+        self.prompting = false;
+        self.reader.settle(&mut self.book, "");
+        for id in self.steered.keys().cloned().collect::<Vec<_>>() { self.landed(&id) }
+        let open: Vec<String> = self.book.store.each("entry").filter(|(_, e)| e["kind"] == "tool" && e.get("state") == Some(&json!("running")) && e.get("runs").is_none() && e.get("task").is_none()).map(|(id, _)| id.into()).collect();
+        for id in open { self.book.set("entry", &id, json!({ "state": "done" })) }
+        let error = said(err).or_else(|| match res["stopReason"].as_str() {
+            Some("refusal") => Some("refused".into()),
+            Some("max_tokens") => Some("max tokens reached".into()),
+            Some("max_turn_requests") => Some("turn limit reached".into()),
+            _ => None,
+        });
+        // (some say the error as if it were an answer)
+        let echo = self.book.store.each("entry").next_back().filter(|(_, e)| e["kind"] == "text" && !err.is_null() && e["text"].as_str().map(|t| t.trim().replace('\n', " · ")) == error).map(|(id, _)| id.to_string());
+        if let Some(id) = echo { self.book.change(Change::Remove("entry", id)) }
+        let how = if error.is_some() { "failed" } else if res["stopReason"] == "cancelled" { "interrupted" } else { "done" };
+        if error.is_some() { self.back_to_draft() }
+        self.tell(json!({ "used": now() }));
+        self.mood(Some((how, error)));
+        self.go_on();
+    }
+
+    // what the agent says ------------------------------------------------------------------
+
+    pub fn heard(&mut self, msg: &Value) {
+        let method = msg["method"].as_str();
+        if method.is_none() {
+            if let Some(w) = msg["id"].as_u64().and_then(|id| self.waiting.remove(&id)) { self.answered(w, &msg["error"], &msg["result"]) }
+            return;
+        }
+        let p = &msg["params"];
+        match method.unwrap() {
+            "session/update" => {
+                if self.reader.deaf && p["sessionId"] == self.theirs { self.replay.push(p.clone()) }
+                self.reader.update(&mut self.book, p, &self.theirs);
+                if self.alive && !self.reader.replaying && self.state() != "starting" { self.mood(None) }
+            }
+            "quota/status_update" | "_quota/status_update" => self.tell(json!({ "limits": p["pools"] })),
+            "_hellion/output_tokens" => {
+                let n = self.get("tokens").as_u64().unwrap_or(0) + p["tokens"].as_u64().unwrap_or(0);
+                self.tell(json!({ "tokens": n }));
+            }
+            "_hellion/steer_taken" => {
+                if let Some(id) = self.steered.iter().find(|(_, s)| !s.is_null() && **s == p["steerId"]).map(|(id, _)| id.clone()) { self.landed(&id) }
+            }
+            _ if !msg["id"].is_null() => match self.reader.asked(&mut self.book, msg) {
+                Some((id, asked)) => { self.asked.insert(id, asked); self.mood(None) }
+                None => self.to_agent.push(json!({ "jsonrpc": "2.0", "id": msg["id"], "error": { "code": -32601, "message": "method not supported" } })),
+            },
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self, w: Waiting, err: &Value, res: &Value) {
+        let error = said(err);
+        let mut answer = error.clone().map_or(Ok(json!({})), Err);
+        match w.what {
+            Wait::Init => {
+                if let Some(e) = error { return self.failed(e) }
+                let has = |list: &Value, x: &str| list.as_array().is_some_and(|l| l.iter().any(|v| v == x));
+                let (ext, air) = (&res["_meta"]["hellion"]["extensions"], &res["_meta"]["jetbrains"]["air"]["capabilities"]);
+                let caps = if res["agentCapabilities"].is_null() { &res["capabilities"] } else { &res["agentCapabilities"] };
+                let can = |yes: bool, what: &str| if yes { json!(true) } else { json!(format!("this agent can't {what}")) };
+                self.tells_taken = has(ext, "steered");
+                self.tell(json!({ "can": {
+                    "steer": can(res["_meta"]["steering"]["supported"] == true, "take a message while it works: it waits"),
+                    "background": can(has(ext, "background"), "let running calls go on by themselves"),
+                    "pastes": can(has(ext, "pastes"), "tell pasted text from typed"),
+                    "tasks": can(has(air, "asyncTasks"), "tell about or end what runs beside it"),
+                    "rewind": can(has(air, "sessionRewind"), "go back to an earlier message"),
+                    "limits": can(!caps["quota"].is_null() && caps["quota"] != false, "tell the plan's limits"),
+                    "resume": can(caps["loadSession"] == true, "continue an old session"),
+                    "images": can(caps["promptCapabilities"]["image"] == true, "look at images"),
+                } }));
+                let folder = self.get("folder").clone();
+                if self.theirs.is_empty() {
+                    self.request("session/new", json!({ "cwd": folder, "mcpServers": [] }), Wait::New, None);
+                } else if caps["loadSession"] == true {
+                    self.reader.replaying = true;
+                    self.reader.deaf = self.book.store.each("entry").next().is_some();
+                    self.request("session/load", json!({ "sessionId": self.theirs, "cwd": folder, "mcpServers": [] }), Wait::Load, None);
+                } else {
+                    self.failed("this agent can't continue an old session".into());
+                }
+            }
+            Wait::New | Wait::Load => match error {
+                Some(e) => self.failed(e),
+                None => self.ready(res, matches!(w.what, Wait::Load)),
+            },
+            Wait::Prompt => self.turn_ended(err, res),
+            Wait::Steer(id) => {
+                let steer = &res["_meta"]["hellion"]["steerId"];
+                if error.is_some() || !self.tells_taken || steer.is_null() { self.landed(&id) }
+                else if let Some(s) = self.steered.get_mut(&id) { *s = steer.clone() }
+            }
+            Wait::Option(id, value) if error.is_none() => {
+                let mut list = if res["configOptions"].is_array() { options(&res["configOptions"]) } else { self.get("options").clone() };
+                // (not all say what it is now)
+                if res["configOptions"].is_null() { for o in list.as_array_mut().into_iter().flatten().filter(|o| o["id"] == id) { o["value"] = value.clone() } }
+                self.tell(json!({ "options": list }));
+            }
+            Wait::Option(..) => {}
+            Wait::Background | Wait::StopTask => {
+                if let Some(r) = res["reason"].as_str() { answer = Err(r.into()) }
+                else if res["backgrounded"] == false && matches!(w.what, Wait::Background) { answer = Err("nothing running could go on by itself".into()) }
+            }
+            Wait::Limits => if res["pools"].is_array() { self.tell(json!({ "limits": res["pools"] })) },
+        }
+        if let Some(a) = w.ask { self.replies.push((a, answer)) }
+    }
+    /// It can't go on: the hub ends the agent once it sees this.
+    fn failed(&mut self, why: String) { self.over(Some(why)) }
+
+    /// nobody waits for ever
+    pub fn tick(&mut self) {
+        let late: Vec<u64> = self.waiting.iter().filter(|(_, w)| w.until.is_some_and(|t| t < now())).map(|(id, _)| *id).collect();
+        for id in late {
+            if let Some(a) = self.waiting.get_mut(&id).and_then(|w| { w.until = None; w.ask.take() }) { self.replies.push((a, Err("the agent didn't answer in time".into()))); }
+        }
+    }
+    pub fn is_waited_for(&self) -> bool { self.waiting.values().any(|w| w.until.is_some()) }
+
+    // what clients want ---------------------------------------------------------------------
+
+    /// Returns the answer, or nothing when it comes later.
+    pub fn act(&mut self, action: &str, x: &Map<String, Value>, ask: Ask) -> Option<Result<Value, String>> {
+        let text = |k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let theirs = self.theirs.clone();
+        Some(match action {
+            "message.send" => {
+                if prompt::plain(&x["parts"]).trim().is_empty() { Err("there is nothing in it".into()) } else { Ok(self.send(x["parts"].clone())) }
+            }
+            "message.take_back" => {
+                let id = text("entry");
+                if !self.queued().contains(&id) { Err("it is sent already".into()) } else {
+                    let parts = self.book.store.field(&id, "parts").clone();
+                    self.book.change(Change::Remove("entry", id));
+                    Ok(json!({ "parts": parts }))
+                }
+            }
+            "turn.stop" => {
+                for id in self.asked.keys().cloned().collect::<Vec<_>>() { self.dismiss(&id); }
+                self.to_agent.push(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": theirs } }));
+                Ok(json!({}))
+            }
+            "turn.background" => { self.request("_session/async_task/stop", json!({ "sessionId": theirs, "asyncTaskId": "hellion:background" }), Wait::Background, Some(ask)); return None }
+            "task.stop" => match self.reader.their_task(&text("task")) {
+                None => Err("there is no such task running".into()),
+                Some(t) => { self.request("_session/async_task/stop", json!({ "sessionId": theirs, "asyncTaskId": t }), Wait::StopTask, Some(ask)); return None }
+            },
+            "question.answer" => {
+                let id = text("question");
+                match self.asked.get(&id).ok_or("that question no longer waits".to_string()).and_then(|a| a.answer(&x["answers"])) {
+                    Err(e) => Err(e),
+                    Ok(msg) => {
+                        self.to_agent.push(msg);
+                        self.asked.remove(&id);
+                        self.book.set("question", &id, json!({ "state": "answered", "answers": x["answers"] }));
+                        self.mood(None);
+                        Ok(json!({}))
+                    }
+                }
+            }
+            "question.dismiss" => if self.dismiss(&text("question")) { self.mood(None); Ok(json!({})) } else { Err("that question no longer waits".into()) },
+            "session.set" => return self.option(&text("option"), &x["value"], ask),
+            "session.rename" => { self.tell(json!({ "title": x["title"] })); Ok(json!({})) }
+            "draft.save" => { self.tell(json!({ "draft": x["draft"] })); Ok(json!({})) }
+            _ => Err(format!("{action} isn't done by a session")),
+        })
+    }
+    fn dismiss(&mut self, id: &str) -> bool {
+        let Some(a) = self.asked.remove(id) else { return false };
+        self.to_agent.push(a.dismiss());
+        self.book.set("question", id, json!({ "state": "dismissed" }));
+        true
+    }
+    fn option(&mut self, id: &str, value: &Value, ask: Ask) -> Option<Result<Value, String>> {
+        let o = self.get("options").as_array().and_then(|l| l.iter().find(|o| o["id"] == id));
+        let Some(o) = o else { return Some(Err(format!("this agent has no option {id:?}"))) };
+        if !o["choices"].as_array().is_some_and(|c| c.is_empty() || c.iter().any(|c| c["value"] == *value)) { return Some(Err(format!("{id} can't be {value}"))) }
+        let (theirs, wait) = (self.theirs.clone(), Wait::Option(id.into(), value.clone()));
+        match id {
+            "model" if self.plain.contains("model") => self.request("session/set_model", json!({ "sessionId": theirs, "modelId": value }), wait, Some(ask)),
+            "mode" if self.plain.contains("mode") => self.request("session/set_mode", json!({ "sessionId": theirs, "modeId": value }), wait, Some(ask)),
+            _ => self.request("session/set_config_option", json!({ "sessionId": theirs, "configId": id, "value": value }), wait, Some(ask)),
+        }
+        None
+    }
+}
