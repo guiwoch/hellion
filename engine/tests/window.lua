@@ -23,7 +23,7 @@ local function screen(v) -- as shown, from the screen itself
   end
   return out
 end
-local function colour(y, x) return fn.synIDattr(fn.screenattr(y, x), "fg#") , fn.screenattr(y, x) end
+local function colour(y, x) return fn.screenattr(y, x) end
 local function top(v) return fn.getwininfo(v.win)[1].topline end
 local function session(n, open) local c, r = {}, T.rng(9) for i = 1, n do T.turn(c, i, r, open) end return c end
 local function same(v) -- the buffer is what a flow from nothing says
