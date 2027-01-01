@@ -3,7 +3,8 @@
 vim.opt.rtp:prepend(vim.fn.getcwd())
 local engine = vim.env.HELLION_ENGINE or vim.uv.os_homedir() .. "/src/engine"
 package.path = engine .. "/lua/?.lua;" .. engine .. "/lua/?/init.lua;" .. package.path
-local talk, sync, E = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("engine")
+local talk, sync, passing, E = require("hellion.ui.conversation"), require("hellion.ui.sync"), require("hellion.ui.passing"), require("engine")
+require("hellion.ui.motion").setup("snappy")
 local api = vim.api
 math.randomseed(tonumber(arg[1]) or 1)
 local r = math.random
@@ -55,17 +56,25 @@ doc:view({})
 local buf, before, refused, sent = api.nvim_get_current_buf(), {}, 0, 0
 vim.bo[buf].bufhidden = "hide"
 add("user", { text = "start", ts = "9:59" })
+local ways, moved = {}, 0
 for step = 1, 1500 do
-  if answering and r(4) > 1 then answering.text = answering.text .. " " .. words(1) else STEPS[r(#STEPS)]() end
+  local act
+  if answering and r(4) > 1 then answering.text = answering.text .. " " .. words(1) else
+    local k = r(#STEPS)
+    STEPS[k]()
+    if k == 10 or k == 11 then act = "toggle" end
+  end
   if #s.items == 0 then add("user", { text = "again", ts = "9:59" }) end
   while #s.items > 40 do table.remove(s.items, 1) end
   local after = vim.deepcopy(talk.describe(s))
-  local changes = sync(before, after)
+  local changes = passing(sync(before, after), before, after, act)
+  for _, c in ipairs(changes) do local h = type(c.how) == "table" and (c.how.change or c.how.rows) or c.how if h then ways[h] = (ways[h] or 0) + 1 end end
   sent = sent + #changes
   for _, x in ipairs(doc:apply(changes) or {}) do refused = refused + 1 print("refused", vim.inspect(x)) end
   before = after
   now = now + 16
-  doc:frame(now)
+  local _, m = doc:frame(now)
+  if m then moved = moved + 1 end
   if step % 15 == 0 then
     now = settle(doc, now)
     local got, want = rows(buf), fresh(vim.deepcopy(after))
@@ -77,5 +86,5 @@ for step = 1, 1500 do
     end
   end
 end
-print(("ok   1500 steps, %.1f changes each, as drawn at once"):format(sent / 1500))
+print(("ok   1500 steps, %.1f changes each, as drawn at once; %d frames moved: %s\n"):format(sent / 1500, moved, vim.inspect(ways):gsub("%s+", " ")))
 os.exit(refused == 0 and 0 or 1)

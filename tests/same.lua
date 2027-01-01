@@ -36,6 +36,7 @@ api.nvim_buf_set_extmark = function(buf, ns, l, c, o)
   if o.priority == 100 and o.hl_group:byte() == 64 then turn = turn + 1 o.priority = 100 + turn % 60000 end
   return set(buf, ns, l, c, o)
 end
+require("engine").motion.on = false
 local render, talk = require("hellion.render"), require("hellion.ui.conversation")
 
 vim.o.swapfile = false
@@ -107,7 +108,7 @@ local function compare(name, cols, state)
   vim.cmd("silent! only! | enew")
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
   for k, v in pairs({ number = false, wrap = true, linebreak = true, list = false, cursorline = false, signcolumn = "no" }) do vim.wo[k] = v end
-  local S = { win = win, buf = buf, ns = api.nvim_create_namespace("old"), items = state.items, cache = {}, ASK = { picks = {}, epoch = 0 }, open_tools = {}, work_open = {}, turn_closed = state.closed or {},
+  local S = { win = win, buf = buf, ns = api.nvim_create_namespace("old"), items = state.items, cache = {}, ASK = { picks = state.picks or {}, epoch = 0, sending = state.sending }, open_tools = {}, work_open = {}, turn_closed = state.closed or {},
     diagram_source = {}, diagram_epoch = 0, open_quotes = {}, quote_epoch = 0, placed = {}, last_rows = {}, marks = {}, key_first = {}, turns = {}, live_key = "", following = true,
     acp_label = "claude", model_label = { name = "Opus", effort = "high" }, cwd = "/tmp/x" }
   for id in pairs(state.open or {}) do S.open_tools[id], S.work_open[id] = true, true end
@@ -159,6 +160,15 @@ local CASES = {
   { "answering", 110, { items = { ITEMS[1], ITEMS[4], ITEMS[5], item("text", "l2", { text = LONG .. "\n\n- one\n- two", live = true }) } } },
   { "a tool running", 110, { items = { ITEMS[1], ITEMS[2], ITEMS[3], ITEMS[4], tool("l3", "Bash", { hint = "make", output = false }) } } },
 }
+local function question(answer) return tool("s1", "AskUserQuestion", { output = answer ~= nil and { body = "", lang = "" } or false, ask = { questions = {
+  { header = "Colour", question = "Which colour should " .. LONG, options = { { label = "Red", description = "as it was" }, { label = "Blue", description = LONG }, { label = "None", description = "" } }, answer = answer and "Blue, my own " .. LONG or nil, note = answer and LONG or nil },
+  { header = "", question = "And where?", multi = true, options = { { label = "Here", description = "near" }, { label = "There", description = "" } }, answer = answer and "Here, There" or nil } } } }) end
+local function approval(answer) return tool("s2", "Bash", { output = answer and { body = "", lang = "" } or false, ask = { permission = true, no_other = true, title = "Run make " .. ("all "):rep(40), questions = {
+  { header = "", question = "Run make?", options = { { label = "Yes", description = "" }, { label = "No", description = "tell it why" } }, answer = answer and "Yes" or nil } } } }) end
+CASES[8] = { "asked, nothing picked; an approval", 100, { items = { ITEMS[1], ITEMS[3], ITEMS[4], question(), approval() } } }
+CASES[9] = { "asked, some picked, being sent", 60, { picks = { s1 = { { set = {}, other = "my\nown words" }, { set = { [2] = true } } } }, sending = "s1", items = { ITEMS[1], question() } } }
+CASES[10] = { "answered, one open", 100, { open = { s1 = true }, items = { ITEMS[1], ITEMS[3], question(true), ITEMS[4], approval(true) } } }
+CASES[11] = { "answered, all open", 70, { open = { s1 = true, s2 = true, ["work:u1"] = true }, items = { ITEMS[1], ITEMS[3], question(true), ITEMS[4], approval(true), ITEMS[5] } } }
 local path, c = vim.env.TRANSCRIPT, CASES[tonumber(vim.env.ONLY)]
 if path then -- a real one: folded and open
   ITEMS = dofile("tests/transcript.lua")(path, tonumber(vim.env.ITEMS) or 400)

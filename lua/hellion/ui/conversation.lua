@@ -2,9 +2,10 @@
 -- no window, no state of its own.
 --
 -- describe{ items, open = { [id] = true }, closed = { [turn] = true }, quotes = { [id] = { [n] = true } },
---   label, model, cwd } -> { node, … }, each before what is under it
+--   picks = { [id] = see ask.lua }, sending = id, label, model, cwd, working = the agent is at it } -> { node, … }, each before what is under it
 local look, turns_of = require("hellion.ui.look"), require("hellion.ui.turns")
 require("hellion.ui.header")
+local ask = require("hellion.ui.ask")
 local M = { PEEK = 3 } -- (how many of the newest calls a folded block shows)
 local IN, TEXT, BAND = look.IN, look.TEXT, look.BAND
 
@@ -25,19 +26,20 @@ local item = {}
 local function images(it, s) return it.images and some(#it.images, "image") .. " · <leader>ap · " .. s or s end
 
 function item.user(it, add, s)
-  add(it.id, { kind = "hellion.message", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
+  add(it.id, { kind = "hellion.message", turn = "roll", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
     right = (s.closed[it.id] and "folded · " or "") .. images(it, it.ts .. " ") })
 end
 function item.queued(it, add, s)
-  add(it.id, { kind = "hellion.message", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
+  add(it.id, { kind = "hellion.message", turn = "roll", indent = IN, text = it.text, bar = "HellionUserBar", base = "HellionUser", quotes = s.quotes and s.quotes[it.id],
     right = images(it, (s.closed[it.id] and "folded · " or "") .. "sent while working · " .. it.ts .. " ") })
 end
 function item.pending(it, add)
-  add(it.id, { kind = "hellion.message", indent = IN, text = it.text, bar = "HellionQueuedBar", base = "HellionQueued", right = images(it, "queued ") })
+  add(it.id, { kind = "hellion.message", turn = "roll", indent = IN, text = it.text, bar = "HellionQueuedBar", base = "HellionQueued", right = images(it, "queued ") })
 end
 
 function item.text(it, add)
-  add(it.id, { kind = "markdown", style = "hellion", indent = IN, margin = TEXT, text = it.text, base = it.summary and "HellionNote" or nil, live = it.live or false })
+  add(it.id, { kind = "markdown", style = "hellion", indent = IN, margin = TEXT, text = it.text, base = it.summary and "HellionNote" or nil, live = it.live or false,
+    pace = "hellion.words", motion = it.summary and "hellion.note" or "hellion.text" })
 end
 
 local function first_line(text)
@@ -51,8 +53,9 @@ function item.thought(it, add, s)
   local open = s.open[it.id] or false
   local parts = { { (open and "∵ " or "∴ ") .. (it.live and "Thinking" or "Thought"), "HellionThoughtHead" } }
   if not open then parts[2], parts[3] = { "  ", "HellionDim" }, { first_line(it.text), "HellionNote", cut = true, least = 12 } end
-  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = open, guide = look.THOUGHT })
-  add(it.id .. "/text", { kind = "markdown", style = "hellion", under = it.id, indent = 2, margin = look.DEEP, text = it.text, base = "HellionThought", live = it.live or false })
+  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = open, guide = look.THOUGHT, turn = "turn" })
+  add(it.id .. "/text", { kind = "markdown", style = "hellion", under = it.id, indent = 2, margin = look.DEEP, text = it.text, base = "HellionThought", live = it.live or false,
+    pace = "hellion.words", motion = "hellion.thought" })
 end
 
 function item.compact(it, add, s)
@@ -78,14 +81,15 @@ function item.task(it, add)
   if it.ms then stats[#stats + 1] = clock(it.ms / 1000) end
   if rest ~= "" then stats[#stats + 1] = rest end
   local ok = it.status == "completed"
-  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = { { ok and "✓ " or "✗ ", ok and "HellionToolDone" or "HellionToolError" }, { what, "HellionToolName" },
+  add(it.id, { kind = "line", call = true, indent = IN, margin = BAND, parts = { { ok and "✓ " or "✗ ", ok and "HellionToolDone" or "HellionToolError" }, { what, "HellionToolName" },
     { "  ", "HellionDim" }, { desc, "HellionToolHint", cut = true },
     { (#stats > 0 and "  " .. table.concat(stats, " · ") or "") .. ((it.agent or it.shell) and "  ⏎" or ""), "HellionDim" } } })
 end
 
 function item.tool(it, add, s)
+  if it.ask then return ask.describe(it, add, s) end
   local out = it.output
-  local parts = { { "⏺", not out and "HellionToolRunning" or out.error and "HellionToolError" or "HellionToolDone" }, { " " .. it.name, "HellionToolName" } }
+  local parts = { { "⏺", not out and "HellionToolRunning" or out.error and "HellionToolError" or "HellionToolDone", beat = not out and s.working and { "hellion.tool" } or nil }, { " " .. it.name, "HellionToolName" } }
   local function put(text, hl, more) parts[#parts + 1] = vim.tbl_extend("force", { text, hl }, more or {}) end
   if it.via then put(" via " .. it.via, "HellionDim") end
   if it.progs and #it.progs > 0 then
@@ -97,7 +101,7 @@ function item.tool(it, add, s)
     put(("  +%d"):format(it.add or 0), "HellionDiffAddCount")
     put((" -%d"):format(it.rm or 0), "HellionDiffDelCount")
   end
-  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = s.open[it.id] or false, guide = look.BODY })
+  add(it.id, { kind = "line", indent = IN, margin = BAND, parts = parts, open = s.open[it.id] or false, guide = look.BODY, call = true, running = not out or nil })
   local function under(name, x) x.under, x.indent = it.id, 4 add(it.id .. "/" .. name, x) end
   if it.diff then
     if it.via_overlap then under("note", { kind = "line", text = "another command ran at the same time; some of this may be its", hl = "HellionDim" }) end
@@ -138,19 +142,19 @@ local function work_head(items, open)
 end
 
 -- Folded, a block shows the step it is at: what was last said and the newest calls it led to; nothing once
--- the answer is there. Everything else stays described, just hidden.
-local function shown(block, answered)
+-- the answer is there. Everything else stays described, just hidden. Returns which, how many calls came before, and its name.
+local function shown(block, answer)
   local at
   for i, it in ipairs(block) do if it.kind == "text" then at = i end end
   local show, calls = {}, {}
-  if answered then return show, 0 end
+  if answer then return show, 0, answer.id end
   if at then show[block[at]] = true end
   for i = (at or 0) + 1, #block do
     local it = block[i]
     if it.kind == "tool" and not it.ask or it.kind == "task" then calls[#calls + 1] = it end
   end
   for i = math.max(1, #calls - M.PEEK + 1), #calls do show[calls[i]] = true end
-  return show, math.max(0, #calls - M.PEEK)
+  return show, math.max(0, #calls - M.PEEK), at and block[at].id or "start"
 end
 
 -- is there an empty row between two things? --------------------------------------------------
@@ -192,8 +196,9 @@ function M.describe(s)
           local open, nxt = s.open[seg.id] or false, t.segs[i + 1]
           nxt = nxt and nxt.item and nxt.item.kind == "text" and nxt.item or nil
           if nxt and nxt.live and not open then held = nxt end
-          put(seg.id, { kind = "line", indent = IN, margin = BAND, band = { "HellionWorkBand", #"▸ " }, parts = work_head(seg.work, open), gap = gap("work"), guide = look.STEP })
-          local show, before = shown(seg.work, nxt and not nxt.live)
+          local show, before, step = shown(seg.work, nxt and not nxt.live and nxt or nil)
+          put(seg.id, { kind = "line", indent = IN, margin = BAND, band = { "HellionWorkBand", #"▸ " }, parts = work_head(seg.work, open), gap = gap("work"), guide = look.STEP,
+            step = not open and step or nil })
           local noted = open or before == 0
           for _, it in ipairs(seg.work) do
             if not noted and show[it] and it.kind ~= "text" then
