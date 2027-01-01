@@ -13,6 +13,7 @@ It knows nothing about what it shows. Working name.
     local doc = require("engine").new()
     local view = doc:view({
       follow = true,                       -- stay at the end while the cursor is there
+      free = 0.25,                         -- and keep this part of the window empty below it
       keys = { q = "close" },              -- key -> action
       on = function(e) … end,              -- { action, node, data, key }: it tells, you act
     })

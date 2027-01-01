@@ -60,6 +60,13 @@ T.done({
     all(d) same(v)
     T.eq(d:text("z"), "cd")
   end },
+  { "following with room below: the end stays a quarter of the window above its bottom", function()
+    local d, v = doc({ follow = true, free = 0.25 }, session(8)) all(d)
+    local function want() return v.flow:total() - 30 + 1 + 7 end
+    T.eq(top(v), want())
+    d:apply({ { set = "more", kind = "line", text = "x" } }) all(d)
+    T.eq(top(v), want())
+  end },
   { "following: the end stays in view; not when one looks elsewhere; again when back", function()
     local d, v = doc({ follow = true }, session(8)) all(d)
     T.eq(top(v) + 29, v.flow:total())

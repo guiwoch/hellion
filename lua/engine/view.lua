@@ -9,11 +9,11 @@ local LOOK = { wrap = false, foldenable = false, list = false, scrolloff = 0, si
 
 local function width(win) return api.nvim_win_get_width(win) - vim.fn.getwininfo(win)[1].textoff end
 
--- opts: win, follow (stay at the end while the cursor is there), on(action), keys { lhs = action }
+-- opts: win, follow (stay at the end while the cursor is there), free (the part of the window kept empty below the end, 0), on(action), keys { lhs = action }
 function V.new(content, opts)
   local win = opts.win or 0
   if win == 0 then win = api.nvim_get_current_win() end
-  local v = setmetatable({ content = content, win = win, follow = opts.follow == true }, V)
+  local v = setmetatable({ content = content, win = win, follow = opts.follow == true, free = opts.free or 0 }, V)
   v.painter = painter.new(win, function(a, b) return v:look(a, b) end)
   v.buf = v.painter.buf
   for k, x in pairs(LOOK) do api.nvim_set_option_value(k, x, { win = win, scope = "local" }) end
@@ -86,7 +86,7 @@ function V:settle(frame)
     end
   end
   frame.col = k.col
-  if self.at_end then frame.top, frame.line = math.max(1, total - h + 1), total return end
+  if self.at_end then frame.top, frame.line = math.max(1, total - h + 1 + math.floor(h * self.free)), total return end
   frame.top = math.max(1, math.min(find(self, k.top) or 1, total))
   local line = find(self, k.cur) or frame.top
   -- the cursor's thing went off the screen: the cursor keeps its place on it instead
