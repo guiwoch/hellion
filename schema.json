@@ -12,7 +12,7 @@
     "entry": {
       "kind": "message | text | thought | tool | compaction | notice", "at": "ms: when", "task": "the task it belongs to, if not the conversation's own",
       "parts": "message: [{ text } | { paste } | { image: file }]", "state": "message: queued | sent; tool: running | done | failed; compaction: running | done",
-      "joined": "message: it came while the agent worked", "cursor": "message: the agent can go back to before it",
+      "joined": "message, notice: it came while the agent worked", "cursor": "message: the agent can go back to before it",
       "text": "text, thought, compaction, notice", "live": "more of it is coming",
       "call": "tool: the agent's id of it", "name": "tool", "title": "tool", "what": "tool: read | edit | execute | …", "input": "tool: as the agent gave it",
       "output": "tool", "diffs": "tool: [{ path, old, new }]", "where": "tool: [{ path, line }]", "runs": "tool: the task it started",

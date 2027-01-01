@@ -17,6 +17,8 @@ pub struct Reader {
     compactions: HashMap<String, String>,
     replayed: Option<String>, // one's own message coming back, maybe in pieces
     pub replaying: bool,
+    /// a turn goes on
+    pub working: bool,
     /// nothing said before is taken in: it is known already
     pub deaf: bool,
 }
@@ -216,7 +218,7 @@ impl Reader {
                 self.settle(book, &id);
                 let (shell, made) = (book.store.field(&id, "kind") == "shell", book.store.each("entry").find(|(_, e)| e.get("runs") == Some(&json!(id)) && e.get("call").is_none()).map(|(e, _)| e.to_string()));
                 if let Some(e) = made { book.set("entry", &e, json!({ "state": if s == "failed" { "failed" } else { "done" } })) }
-                if shell { book.add("entry", 'e', json!({ "kind": "notice", "at": now(), "runs": id, "text": u["summary"] })); }
+                if shell { book.add("entry", 'e', json!({ "kind": "notice", "at": now(), "runs": id, "text": u["summary"], "joined": if self.working { json!(true) } else { Value::Null } })); }
             }
         } else if kind == "async_task_state_update" {
             f.shift_remove("now");

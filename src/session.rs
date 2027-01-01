@@ -250,6 +250,7 @@ impl Session {
         match method.unwrap() {
             "session/update" => {
                 if self.reader.deaf && p["sessionId"] == self.theirs { self.replay.push(p.clone()) }
+                self.reader.working = self.prompting;
                 self.reader.update(&mut self.book, p, &self.theirs);
                 if self.alive && !self.reader.replaying && self.state() != "starting" { self.mood(None) }
             }
