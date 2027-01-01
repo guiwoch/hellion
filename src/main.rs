@@ -1,10 +1,17 @@
 //! helliond: see README.md
-use helliond::{client, hub::Hub};
+use helliond::{client, hub::{self, Hub}};
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+
+unsafe extern "C" {
+    fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+}
+extern "C" fn on_signal(_sig: i32) {
+    hub::request_stop();
+}
 
 const HELP: &str = "helliond                       run it (once per user; a second one just ends)
 helliond do ACTION [name=value …]   ask it for something, e.g.  do session.new provider=claude folder=.
@@ -31,9 +38,15 @@ fn providers() -> Result<Value, String> {
 fn run(dir: &Path) -> Result<(), String> {
     let say = |e: std::io::Error| e.to_string();
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(say)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(say)?; // (only the user gets to the socket)
+    if !dir.is_symlink() {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(say)?; // (only the user gets to the socket)
+    }
     let lock = std::fs::File::create(dir.join("lock")).map_err(say)?;
     if lock.try_lock().is_err() { return Ok(()) } // (there is one already)
+    unsafe {
+        signal(2, on_signal);  // SIGINT
+        signal(15, on_signal); // SIGTERM
+    }
     let socket = dir.join("socket");
     let _ = std::fs::remove_file(&socket);
     let linger = std::env::var("HELLION_LINGER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(10 * 60_000);

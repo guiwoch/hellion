@@ -1,7 +1,8 @@
 //! Clients over the socket: one JSON message a line, each way.
 use crate::hub::Event;
+use crate::store::{MAX_LINE, read_line_capped};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{Sender, SyncSender, sync_channel};
 
@@ -30,9 +31,11 @@ fn serve(id: u64, socket: UnixStream, hub: &Sender<Event>) -> std::io::Result<()
         }
     });
     let complain = lines.clone();
-    let reader = BufReader::new(socket.try_clone()?);
+    let mut reader = BufReader::new(socket.try_clone()?);
     let _ = hub.send(Event::Came(id, Client { lines, socket }));
-    for l in reader.lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()) {
+    let mut buf = Vec::new();
+    while let Ok(Some(l)) = read_line_capped(&mut reader, &mut buf, MAX_LINE) {
+        if l.trim().is_empty() { continue }
         match serde_json::from_str::<Value>(&l) {
             Ok(v) if v.is_object() => { let _ = hub.send(Event::Asked(id, v)); }
             _ => { let _ = complain.try_send(json!({ "no": "that is no JSON message" }).to_string()); }

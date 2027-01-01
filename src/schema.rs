@@ -7,6 +7,8 @@ pub static SCHEMA: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(inclu
 fn fits(kind: &str, v: &Value) -> bool {
     match kind {
         "text" => v.is_string(),
+        "bool" => v.is_boolean(),
+        "number" => v.as_u64().is_some(),
         "list" => v.is_array(),
         "object" => v.is_object(),
         _ => true,

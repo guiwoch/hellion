@@ -8,9 +8,39 @@ use crate::schema;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static EPOCH_SEQ: AtomicU64 = AtomicU64::new(1);
+fn fresh_epoch() -> String {
+    format!("{:x}-{:x}-{:x}", std::process::id(), now(), EPOCH_SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+pub const MAX_LINE: usize = 32 * 1024 * 1024;
+
+/// Read a `\n`-delimited line capped at `max` bytes so malformed/unbounded input cannot OOM.
+/// Returns `Ok(None)` on EOF, or skips overlong lines safely.
+pub fn read_line_capped<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: usize) -> std::io::Result<Option<String>> {
+    buf.clear();
+    let mut limited = r.take((max + 1) as u64);
+    let n = limited.read_until(b'\n', buf)?;
+    if n == 0 { return Ok(None) }
+    if buf.len() > max {
+        // drain remainder of overlong line
+        let mut sink = Vec::new();
+        loop {
+            sink.clear();
+            let got = r.read_until(b'\n', &mut sink)?;
+            if got == 0 || sink.ends_with(b"\n") { break }
+        }
+        return Ok(Some(String::new()));
+    }
+    if buf.ends_with(b"\n") { buf.pop(); }
+    if buf.ends_with(b"\r") { buf.pop(); }
+    Ok(Some(String::from_utf8_lossy(buf).into_owned()))
+}
 
 pub enum Change {
     Set(&'static str, String, Value),
@@ -21,6 +51,7 @@ pub enum Change {
 #[derive(Default)]
 pub struct Store {
     pub n: u64,
+    pub epoch: String,
     order: Vec<(String, String)>, // (thing, id)
     things: HashMap<String, Map<String, Value>>,
     log: Option<BufWriter<File>>,
@@ -33,16 +64,47 @@ pub fn now() -> u64 {
 }
 
 impl Store {
-    /// From its log, if there is one. What was cut off in the middle of a write is left out.
+    /// From its log, if there is one. What was cut off in the middle of a write is truncated cleanly before appending.
     pub fn open(path: &Path) -> std::io::Result<Store> {
         let mut s = Store::default();
-        if let Ok(f) = File::open(path) {
-            for line in BufReader::new(f).lines() {
-                let Ok(v) = serde_json::from_str::<Value>(&line?) else { continue };
-                s.replay(&v);
+        s.epoch = fresh_epoch();
+        let mut valid_len: u64 = 0;
+        let mut file_len: u64 = 0;
+        let mut need_newline = false;
+        match File::open(path) {
+            Ok(f) => {
+                file_len = f.metadata().map(|m| m.len()).unwrap_or(0);
+                let mut r = BufReader::new(f);
+                let mut buf = Vec::new();
+                let mut pos: u64 = 0;
+                loop {
+                    buf.clear();
+                    let n = r.read_until(b'\n', &mut buf)?;
+                    if n == 0 { break }
+                    let ends_nl = buf.ends_with(b"\n");
+                    let text = std::str::from_utf8(&buf).ok();
+                    if let Some(v) = text.and_then(|t| serde_json::from_str::<Value>(t.trim_end()).ok()) {
+                        s.replay(&v);
+                        pos += n as u64;
+                        valid_len = pos;
+                        need_newline = !ends_nl;
+                    } else {
+                        pos += n as u64;
+                        if ends_nl { valid_len = pos; need_newline = false; }
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        if valid_len < file_len {
+            if let Ok(f) = OpenOptions::new().write(true).open(path) {
+                let _ = f.set_len(valid_len);
             }
         }
-        s.log = Some(BufWriter::new(OpenOptions::new().create(true).append(true).mode(0o600).open(path)?));
+        let mut file = OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+        if need_newline && valid_len > 0 { let _ = file.write_all(b"\n"); }
+        s.log = Some(BufWriter::new(file));
         Ok(s)
     }
 
@@ -144,10 +206,14 @@ impl Store {
     fn write(&mut self, news: &Value) {
         if let Some(g) = &mut self.grown {
             if news["grow"].is_string() && news["id"] == g["id"] && news["grow"] == g["grow"] {
-                let joined = format!("{}{}", g["text"].as_str().unwrap_or(""), news["text"].as_str().unwrap_or(""));
-                g["text"] = joined.into();
-                g["n"] = news["n"].clone();
-                return;
+                let cur = g["text"].as_str().unwrap_or("");
+                let add = news["text"].as_str().unwrap_or("");
+                if cur.len() + add.len() <= MAX_LINE / 2 {
+                    let joined = format!("{cur}{add}");
+                    g["text"] = joined.into();
+                    g["n"] = news["n"].clone();
+                    return;
+                }
             }
         }
         self.settle();
@@ -173,13 +239,18 @@ impl Store {
         }
     }
 }
+impl Drop for Store {
+    fn drop(&mut self) { self.flush(); }
+}
 
 /// The news after number `from` in a log, or nothing when it doesn't go that far back. (Text that grew may come with
 /// what the asker has already: `at` tells.)
 pub fn since(path: &Path, from: u64) -> Option<Vec<Value>> {
     let f = File::open(path).ok()?;
+    let mut r = BufReader::new(f);
+    let mut buf = Vec::new();
     let mut out = vec![];
-    for line in BufReader::new(f).lines().map_while(Result::ok) {
+    while let Ok(Some(line)) = read_line_capped(&mut r, &mut buf, MAX_LINE) {
         let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         if v["n"].as_u64() > Some(from) {
             out.push(v);

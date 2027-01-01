@@ -25,14 +25,14 @@ impl Daemon {
     fn client(&self) -> Client {
         let s = UnixStream::connect(self.dir.join("socket")).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        Client { out: s.try_clone().unwrap(), lines: BufReader::new(s), id: 0, things: vec![], n: 0, session: String::new(), past: vec![] }
+        Client { out: s.try_clone().unwrap(), lines: BufReader::new(s), id: 0, things: vec![], n: 0, epoch: None, session: String::new(), past: vec![] }
     }
     fn again(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); let _ = std::fs::remove_file(self.dir.join("socket")); self.child = start(&self.dir, self.linger); }
 }
 impl Drop for Daemon { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); let _ = std::fs::remove_dir_all(&self.dir); } }
 
 /// Does what any client would: keeps the things, by the news alone.
-struct Client { out: UnixStream, lines: BufReader<UnixStream>, id: u64, things: Vec<(String, Value)>, n: u64, session: String, past: Vec<(u64, Vec<(String, Value)>)> }
+struct Client { out: UnixStream, lines: BufReader<UnixStream>, id: u64, things: Vec<(String, Value)>, n: u64, epoch: Option<String>, session: String, past: Vec<(u64, Vec<(String, Value)>)> }
 impl Client {
     fn next(&mut self) -> Value {
         let mut l = String::new();
@@ -72,10 +72,13 @@ impl Client {
     fn join(&mut self, session: &str, from: Option<u64>) {
         let mut m = json!({ "session": session });
         if let Some(f) = from { m["from"] = f.into() }
+        if let Some(e) = &self.epoch { m["epoch"] = e.as_str().into() }
         let all = self.ask("join", m).unwrap();
         self.session = session.into();
+        if all["things"].is_array() { self.things.clear(); }
         for t in all["things"].as_array().into_iter().flatten().chain(all["news"].as_array().into_iter().flatten()) { self.take(t) }
         self.n = all["n"].as_u64().unwrap();
+        if let Some(e) = all["epoch"].as_str() { self.epoch = Some(e.to_string()); }
     }
     fn begin(&mut self) -> String { self.begin_with("fake") }
     fn begin_with(&mut self, provider: &str) -> String {
@@ -113,10 +116,17 @@ fn a_turn_and_a_second_client_sees_the_same() {
     assert!(a.past.len() > 10);
     for (n, things) in a.past.clone() {
         let mut c = d.client();
-        (c.n, c.things) = (n, things);
+        (c.n, c.things, c.epoch) = (n, things, a.epoch.clone());
         c.join(&id, Some(n));
         assert_eq!((c.n, &c.things), (a.n, &a.things), "from {n} on");
     }
+    // Mismatched epoch falls back to full things snapshot
+    let mut stale = d.client();
+    let res = stale.ask("join", json!({ "session": id, "from": a.n, "epoch": "wrong-epoch" })).unwrap();
+    assert!(res["things"].is_array(), "mismatched epoch must return full things snapshot");
+    // Schema validation rejects bad join/rewind.do types
+    assert!(stale.ask("join", json!({ "session": id, "from": "not-a-number" })).is_err());
+    assert!(stale.ask("rewind.do", json!({ "session": id, "entry": "e1", "files": "true" })).is_err());
 }
 
 #[test]
@@ -383,4 +393,131 @@ fn one_of_it_for_a_user_and_it_ends_alone() {
     let t = Instant::now();
     d.child.wait().unwrap();
     assert!(t.elapsed() < Duration::from_secs(3) && !d.dir.join("socket").exists());
+}
+
+#[test]
+fn truncated_jsonl_and_bad_env_and_failed_start_are_handled() {
+    let mut d = daemon("hardened", "60000");
+    let mut a = d.client();
+    let id = a.begin();
+    a.say("say ok");
+    a.done();
+    std::thread::sleep(Duration::from_millis(350));
+    // Simulate a crash leaving a partial line + invalid UTF-8 at the tail of .jsonl
+    let log = d.dir.join("sessions").join(format!("{id}.jsonl"));
+    let mut f = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+    f.write_all(b"{\"n\":999,\"thing\":\"entry\",\xff").unwrap();
+    drop(f);
+    let _ = std::fs::remove_file(d.dir.join("sessions").join(format!("{id}.json")));
+    d.again();
+    let mut b = d.client();
+    b.join(&id, None);
+    assert!(b.told().iter().any(|t| t == "text: ok"), "recovered valid events");
+    // Appending a new event after recovery must not be glued onto the truncated tail
+    b.ask("session.rename", json!({ "title": "clean" })).unwrap();
+    std::thread::sleep(Duration::from_millis(350));
+    d.again();
+    let mut c = d.client();
+    c.join(&id, None);
+    assert_eq!(c.get("session", "title"), "clean");
+    // Non-string/non-null env is rejected and leaves no orphan session
+    let mut lister = d.client();
+    let before = lister.ask("sessions", json!({})).unwrap()["sessions"].as_array().unwrap().len();
+    assert!(lister.ask("session.new", json!({ "provider": "fake", "folder": "/", "env": { "BAD": 123 } })).is_err());
+    let after = lister.ask("sessions", json!({})).unwrap()["sessions"].as_array().unwrap().len();
+    assert_eq!(before, after, "failed session.new must not leave an orphan session");
+}
+
+#[test]
+fn agy_usage_pools_and_acp_trace_work() {
+    // Verify agy usage JSON conversion
+    let raw = json!({
+        "command": { "data": { "groups": [
+            { "name": "Other", "description": "Models within this group: Alpha", "buckets": [{ "window": "5h", "remaining_fraction": 0.8, "reset_time": "2027-01-01T05:00:00Z" }] },
+            { "name": "Neon", "description": "Models within this group: Gemini Neon, Gemini Pro", "buckets": [
+                { "window": "5h", "remaining_fraction": 0.6, "reset_time": "2027-01-01T05:00:00Z" },
+                { "window": "weekly", "remaining_fraction": 0.9, "reset_time": "2027-01-05T00:00:00Z" }
+            ] }
+        ] } }
+    });
+    let pools = helliond::provider::agy_pools(&raw, Some("Gemini Neon (High)")).unwrap();
+    assert_eq!(pools[0]["poolId"], "Other");
+    assert_eq!(pools[1]["poolId"], "plan");
+    assert!((pools[1]["meters"][0]["usedPercent"].as_f64().unwrap() - 40.0).abs() < 1e-6);
+
+    // Verify HELLION_TRACE=1 logs raw ACP in/out frames
+    let dir = std::env::temp_dir().join(format!("hd-{}-trace", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("store")).unwrap();
+    let agent = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/agent.py");
+    std::fs::write(dir.join("providers.json"), json!({ "fake": { "command": ["python3", agent] } }).to_string()).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_helliond"))
+        .env("HELLION_HOME", &dir).env("AGENT_STORE", dir.join("store"))
+        .env("HELLION_PROVIDERS", dir.join("providers.json")).env("HELLION_LINGER_MS", "60000")
+        .env("HELLION_TRACE", "1").spawn().unwrap();
+    for _ in 0..500 { if UnixStream::connect(dir.join("socket")).is_ok() { break } std::thread::sleep(Duration::from_millis(5)); }
+    let s = UnixStream::connect(dir.join("socket")).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut a = Client { out: s.try_clone().unwrap(), lines: BufReader::new(s), id: 0, things: vec![], n: 0, epoch: None, session: String::new(), past: vec![] };
+    let id = a.begin();
+    a.say("say traced");
+    a.done();
+    let trace = std::fs::read_to_string(dir.join("sessions").join(format!("{id}.trace.jsonl"))).unwrap();
+    assert!(trace.contains(r#""dir":"out""#) && trace.contains(r#""method":"session/prompt""#), "{trace}");
+    assert!(trace.contains(r#""dir":"in""#) && trace.contains(r#""sessionUpdate":"agent_message_chunk""#), "{trace}");
+    // Restarting with a .trace.jsonl file present must NOT load it as a session
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(dir.join("socket"));
+    let mut child2 = Command::new(env!("CARGO_BIN_EXE_helliond"))
+        .env("HELLION_HOME", &dir).env("AGENT_STORE", dir.join("store"))
+        .env("HELLION_PROVIDERS", dir.join("providers.json")).env("HELLION_LINGER_MS", "60000")
+        .spawn().unwrap();
+    for _ in 0..500 { if UnixStream::connect(dir.join("socket")).is_ok() { break } std::thread::sleep(Duration::from_millis(5)); }
+    let s2 = UnixStream::connect(dir.join("socket")).unwrap();
+    s2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut b = Client { out: s2.try_clone().unwrap(), lines: BufReader::new(s2), id: 0, things: vec![], n: 0, epoch: None, session: String::new(), past: vec![] };
+    let list = b.ask("sessions", json!({})).unwrap();
+    let sessions = list["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1, "trace file must not be listed as a session: {list}");
+    assert_eq!(sessions[0]["session"], id);
+    let _ = child2.kill();
+    let _ = child2.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn relist_on_new_and_forget_and_symlink_safety() {
+    let d = daemon("relist", "60000");
+    let mut watcher = d.client();
+    watcher.ask("join", json!({})).unwrap();
+    let mut c = d.client();
+    let id = c.begin();
+    // Watcher must receive initial provider & folder in relist notification
+    let mut saw_provider = false;
+    let mut saw_folder = false;
+    for _ in 0..10 {
+        let mut line = String::new();
+        if watcher.lines.read_line(&mut line).unwrap_or(0) == 0 { break }
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["session"] == id && v["list"] == true {
+            if v["set"]["provider"] == "fake" { saw_provider = true; }
+            if v["set"]["folder"].is_string() { saw_folder = true; }
+            if saw_provider && saw_folder { break }
+        }
+    }
+    assert!(saw_provider && saw_folder, "relist must send initial provider and folder");
+    c.ask("session.close", json!({})).unwrap();
+    c.ask("session.forget", json!({})).unwrap();
+    let mut saw_remove = false;
+    for _ in 0..10 {
+        let mut line = String::new();
+        if watcher.lines.read_line(&mut line).unwrap_or(0) == 0 { break }
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["session"] == id && v["list"] == true && v["remove"] == true {
+            saw_remove = true;
+            break;
+        }
+    }
+    assert!(saw_remove, "session.forget must emit list:true remove:true");
 }

@@ -1,23 +1,30 @@
 //! A message as one wrote it -> as an agent takes it.
+use crate::provider;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 const MOST: u64 = 256 * 1024; // bytes of a file named with @
+const MAX_IMAGE: u64 = 20 * 1024 * 1024; // bytes of an attached image
 
 /// all its text
 pub fn plain(parts: &Value) -> String {
-    parts.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str().or(p["paste"].as_str()).or(p["image"].as_str())).collect::<Vec<_>>().join("")
+    parts.as_array().into_iter().flatten().filter_map(|p| {
+        p["text"].as_str().or(p["paste"].as_str()).or_else(|| {
+            p["image"].as_str().map(|f| Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or("[image]"))
+        })
+    }).collect::<Vec<_>>().join("")
 }
 pub fn pastes(parts: &Value) -> Value {
     let all: Vec<&str> = parts.as_array().into_iter().flatten().filter_map(|p| p["paste"].as_str()).map(str::trim).filter(|s| !s.is_empty()).collect();
-    if all.is_empty() { Value::Null } else { json!({ "hellion": { "pastes": all } }) }
+    provider::pastes_meta(&all)
 }
 
 pub fn build(parts: &Value, folder: &str) -> Value {
     let (mut out, mut text, mut typed) = (vec![], String::new(), String::new());
     for p in parts.as_array().into_iter().flatten() {
         if let Some(file) = p["image"].as_str() {
+            if !Path::new(file).metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_IMAGE) { continue }
             let Ok(bytes) = std::fs::read(file) else { continue };
             if !text.is_empty() { out.push(json!({ "type": "text", "text": std::mem::take(&mut text) })) }
             out.push(json!({ "type": "image", "mimeType": kind(&bytes), "data": base64(&bytes) }));
@@ -33,17 +40,17 @@ pub fn build(parts: &Value, folder: &str) -> Value {
     out.into()
 }
 
-/// the files named with @, as typed by oneself
+/// the files named with @, as typed by oneself (confined to the session folder)
 fn mentioned(text: &str, folder: &Path) -> Vec<PathBuf> {
     let (mut out, mut seen) = (vec![], HashSet::new());
+    let Ok(base) = folder.canonicalize() else { return out };
     for (i, _) in text.match_indices('@') {
         if text[..i].chars().next_back().is_some_and(|c| !c.is_whitespace() && !"([{".contains(c)) { continue }
         let name: &str = text[i + 1..].split(|c: char| c.is_whitespace() || ",;:)]}\"'`".contains(c)).next().unwrap_or("");
         for name in [name, name.trim_end_matches(['.', '?', '!'])] {
-            if name.is_empty() { continue }
-            let path = match name.strip_prefix("~/") { Some(rest) => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest), None => folder.join(name) };
-            let Ok(real) = path.canonicalize() else { continue };
-            if real.metadata().is_ok_and(|m| m.is_file() && m.len() <= MOST) {
+            if name.is_empty() || name.starts_with('/') || name.starts_with('~') { continue }
+            let Ok(real) = base.join(name).canonicalize() else { continue };
+            if real.starts_with(&base) && real.metadata().is_ok_and(|m| m.is_file() && m.len() <= MOST) {
                 if seen.insert(real.clone()) { out.push(real) }
                 break;
             }

@@ -31,6 +31,10 @@
     }
   },
   "actions": {
+    "schema": { "about": "What exists and what can be asked", "takes": {} },
+    "join": { "about": "Follow the session list, or one session from its last known number", "takes": { "session?": "text", "from?": "number", "epoch?": "text" } },
+    "leave": { "about": "Stop following the session list, or one session", "takes": { "session?": "text" } },
+    "daemon.stop": { "about": "Stop the daemon", "takes": {} },
     "sessions": { "about": "All sessions, newest first", "takes": {} },
     "session.new": { "about": "Begin a session; with agent_session, go on with one the agent has from elsewhere (the one here, if it is known already)", "takes": { "provider": "text", "folder": "text", "env?": "object", "agent_session?": "text", "title?": "text" } },
     "session.open": { "about": "Start the agent of a session again; without env, as it was last", "takes": { "session": "text", "env?": "object" }, "when": ["off", "failed"] },
@@ -44,7 +48,7 @@
     "turn.stop": { "about": "Interrupt the agent", "takes": { "session": "text" }, "when": ["working", "waiting"] },
     "turn.background": { "about": "Let running calls go on beside the conversation", "takes": { "session": "text" }, "when": ["working"], "ability": "background" },
     "rewind.plan": { "about": "What going back to before a message would do: { how: cut | anew | none, why, unseen: files may have changed unnoticed, files: [{ path, do: restore | delete | skip, why, yours: changed since by another hand }] }", "takes": { "session": "text", "entry": "text" }, "when": ["idle"] },
-    "rewind.do": { "about": "Go back to before a message: the conversation, the files, or both. The message comes back as the draft", "takes": { "session": "text", "entry": "text", "conversation?": "any", "files?": "any" }, "when": ["idle"], "confirm": true },
+    "rewind.do": { "about": "Go back to before a message: the conversation, the files, or both. The message comes back as the draft", "takes": { "session": "text", "entry": "text", "conversation?": "bool", "files?": "bool" }, "when": ["idle"], "confirm": true },
     "shell.run": { "about": "Run a command oneself, where the session works; the agent hears of it with the next message", "takes": { "session": "text", "command": "text" }, "when": ["idle", "working", "waiting"] },
     "question.answer": { "about": "Answer a question or an approval", "takes": { "session": "text", "question": "text", "answers": "list" } },
     "question.dismiss": { "about": "Leave it unanswered", "takes": { "session": "text", "question": "text" } },
