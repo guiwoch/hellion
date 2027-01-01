@@ -1,0 +1,52 @@
+-- Hellion's nvim, part by part. One that breaks is named and left out; the rest goes on.
+local M = { PARTS = { "options", "plugins", "keys" } }
+
+function M.load()
+  for _, name in ipairs(M.PARTS) do
+    local ok, why = xpcall(function() require("hellion.setup." .. name)() end, debug.traceback)
+    if not ok then vim.schedule(function() vim.notify(("Hellion goes on without its %s:\n%s"):format(name, why), vim.log.levels.ERROR) end) end
+  end
+end
+
+-- How each provider's agent is started, as the daemon reads it. Returns the file.
+local function providers(root, home)
+  local file = home .. "/providers.json"
+  local text = vim.json.encode({
+    claude = { command = { "node", root .. "/adapters/claude/hellion-claude-acp.mjs" } },
+    fake = { command = { "python3", root .. "/tests/fake/acp_agent.py" } },
+  })
+  local f = io.open(file)
+  local was = f and f:read("a")
+  if f then f:close() end
+  if was ~= text then
+    vim.fn.mkdir(home, "p", tonumber("700", 8))
+    f = assert(io.open(file, "w"))
+    f:write(text) f:close()
+  end
+  return file
+end
+
+-- What to open is in HELLION_SESSION, else HELLION_PROVIDER and HELLION_FOLDER (see hellion-next).
+local function asked()
+  local x = {}
+  for _, k in ipairs({ "session", "provider", "folder" }) do
+    local name = "HELLION_" .. k:upper()
+    x[k] = vim.env[name] ~= "" and vim.env[name] or nil
+    vim.env[name] = nil -- (an nvim within this one is not asked the same)
+  end
+  if x.session then return { session = x.session } end
+  return { provider = x.provider or "claude", folder = x.folder or vim.fn.getcwd() }
+end
+
+function M.start(root)
+  M.load()
+  require("hellion.markdown").highlights()
+  require("hellion.ui.motion").setup("snappy")
+  local open = asked()
+  local own = vim.fs.joinpath(vim.fs.dirname(root), "hellion-daemon/target/release/helliond")
+  open.daemon = { vim.env.HELLION_DAEMON or vim.uv.fs_stat(own) and own or "helliond" }
+  open.env = { HELLION_PROVIDERS = vim.env.HELLION_PROVIDERS or providers(root, require("hellion.daemon.link").home()) }
+  M.app = require("hellion.app").open(open)
+end
+
+return M

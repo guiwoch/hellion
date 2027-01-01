@@ -19,6 +19,7 @@ function S.new(opts)
     end
     return s.on(what, ...)
   end }))
+  for k, v in pairs({ spell = false, colorcolumn = "", winhighlight = "StatusLine:HellionRule,StatusLineNC:HellionRule" }) do api.nvim_set_option_value(k, v, { win = s.win, scope = "local" }) end
   s.box = box.new({ win = s.win, commands = opts.commands, clip = opts.clip, on = function(what, ...)
     if what == "leave" then return s:leave()
     elseif what == "answer" then
@@ -32,6 +33,9 @@ function S.new(opts)
     end
     return s.on(what, ...)
   end })
+  for lhs, action in pairs(opts.keys or {}) do -- (those of the session are the box's too)
+    if lhs:lower():find("^<leader>") then vim.keymap.set("n", lhs, function() s.on(action) end, { buffer = s.box.buf, desc = (opts.says or {})[action] }) end
+  end
   s.group = api.nvim_create_augroup("hellion.screen" .. s.win, {})
   api.nvim_create_autocmd({ "CursorMoved", "WinResized", "VimResized" }, { group = s.group, callback = function() s:line() end })
   api.nvim_set_current_win(s.win)

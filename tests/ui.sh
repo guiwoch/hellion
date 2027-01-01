@@ -12,6 +12,7 @@ if grep -rn '(" "):rep([^)]* - ' lua/hellion/ui | grep -v "logo.WIDTH\|names - \
 nvim --clean --headless -l tests/parts.lua || bad=1
 nvim --clean --headless -l tests/typing.lua & pids=$!
 nvim --clean --headless -l tests/app.lua & pids="$pids $!"
+nvim --clean --headless -l tests/setup.lua & pids="$pids $!"
 tests/same.sh & pids="$pids $!"
 for seed in 1 2 3; do nvim --clean --headless -l tests/steps.lua $seed & pids="$pids $!"; done
 for p in $pids; do wait "$p" || bad=1; done

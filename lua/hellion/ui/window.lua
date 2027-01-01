@@ -10,14 +10,18 @@ W.__index = W
 local KEYS = { ["<CR>"] = "enter", za = "toggle", h = "out", l = "back", zm = "work", zr = "work_open", zM = "turns", zR = "open", zX = "reset",
   ["]]"] = "next message", ["[["] = "last message", ["]t"] = "next call", ["[t"] = "last call", gy = "copy" }
 
+local SAYS = { enter = "Open or close this; choose", toggle = "Open or close this", out = "Out, to what this is in", back = "Back in", work = "Close all work", work_open = "Open all work", turns = "Close all turns",
+  open = "Open everything", reset = "As it was at first", ["next message"] = "Next message of yours", ["last message"] = "Message of yours before", ["next call"] = "Next call", ["last call"] = "Call before",
+  copy = "Copy what is under the cursor", write = "Write to the agent" }
+
 -- opts: win, items, label, model, cwd, working, and more of what conversation.lua describes;
--- on(what, …): "answer" (item, picks), "write" (item, question), "open" (item: what an agent or a shell did), or a key's own action; keys: more keys
+-- on(what, …): "answer" (item, picks), "write" (item, question), "open" (item: what an agent or a shell did), or a key's own action; keys: more keys; says: { action = what it does }
 function W.new(opts)
   look.highlights()
   local w = setmetatable({ on = opts.on or function() end, nodes = {} }, W)
   w.state = { items = opts.items or {}, open = {}, closed = {}, quotes = {}, picks = {}, label = opts.label, model = opts.model, cwd = opts.cwd, working = opts.working }
   w.doc = engine.new()
-  w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), on = function(e) return w:press(e) end })
+  w.view = w.doc:view({ win = opts.win, follow = true, free = opts.free or 0.25, keys = vim.tbl_extend("force", KEYS, opts.keys or {}), says = vim.tbl_extend("force", SAYS, opts.says or {}), on = function(e) return w:press(e) end })
   w:show({ status = opts.status }, "at once")
   w.doc:to_end(w.view)
   return w
