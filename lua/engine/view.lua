@@ -201,7 +201,12 @@ function V:settle(frame)
       self.goal = nil
       if g.at == "cursor" then -- (only the cursor goes there; the window follows if it must)
         frame.top = math.max(1, math.min(find(self, k.top) or 1, total))
-        frame.line = math.min(total, self.gate:to_window(self.flow:first(n) + math.min(g.i, L.n) - 1) + 1)
+        local i = g.i
+        if type(i) == "function" then
+          i = 1
+          for r = 1, L.n do if g.i((L.marks or {})[r]) then i = r break end end
+        end
+        frame.line = math.min(total, self.gate:to_window(self.flow:first(n) + math.min(i, L.n) - 1) + 1)
         frame.col, frame.jump = g.col, true
         if g.whole then
           local first = self.gate:to_window(self.flow:first(n)) + 1
